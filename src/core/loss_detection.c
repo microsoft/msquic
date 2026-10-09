@@ -613,7 +613,7 @@ QuicLossDetectionOnPacketAcknowledged(
             if (DestCid != NULL && DestCid->CID.Retired) {
 #pragma prefast(suppress:6001, "TODO - Why does compiler think: Using uninitialized memory '*DestCid'")
                 CxPlatListEntryRemove(&DestCid->Link);
-                QUIC_CID_VALIDATE_NULL(Connection, DestCid);
+                QuicCidValidateUnused(&Connection->Paths, DestCid);
                 CXPLAT_DBG_ASSERT(Connection->RetiredDestCidCount > 0);
                 Connection->RetiredDestCidCount--;
                 CXPLAT_FREE(DestCid, QUIC_POOL_CIDLIST);
@@ -824,7 +824,7 @@ QuicLossDetectionRetransmitFrames(
             // the peer may have provided another CID with the same sequence id after the first one got deleted.
             //
             if (DestCid != NULL && DestCid->CID.Retired) {
-                QUIC_CID_VALIDATE_NULL(Connection, DestCid);
+                QuicCidValidateUnused(&Connection->Paths, DestCid);
                 DestCid->CID.NeedsToSend = TRUE;
                 NewDataQueued |=
                     QuicSendSetSendFlag(
