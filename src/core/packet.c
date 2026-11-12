@@ -830,7 +830,7 @@ QuicPacketLogDrop(
             Reason);
     }
     QuicPerfCounterIncrement(
-        &MsQuicLib.Partitions[Packet->PartitionIndex],
+        &MsQuicLib.Partitions[Packet->PartitionIndex % MsQuicLib.PartitionCount],
         QUIC_PERF_COUNTER_PKTS_DROPPED);
 }
 
@@ -865,6 +865,6 @@ QuicPacketLogDropWithValue(
             Reason);
     }
     QuicPerfCounterIncrement(
-        &MsQuicLib.Partitions[Packet->PartitionIndex],
+        &MsQuicLib.Partitions[Packet->PartitionIndex % MsQuicLib.PartitionCount],
         QUIC_PERF_COUNTER_PKTS_DROPPED);
 }
