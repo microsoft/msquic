@@ -34,7 +34,6 @@ jobs:
 
       # Install dependencies and build submodules before starting analysis.
       - run: |
-         sudo apt-add-repository ppa:lttng/stable-2.13
          sudo apt-add-repository "deb http://mirrors.kernel.org/ubuntu noble main" -y
          sudo apt-get update
          sudo apt-get install -y liblttng-ust-dev libnuma-dev
