@@ -69,6 +69,22 @@
       ],
       "macroName": "QuicTraceLogStreamVerbose"
     },
+    "ActivePathCidAssignmentFailed": {
+      "ModuleProperites": {},
+      "TraceString": "[conn][%p] Failed to assign a destination CID to Path[%u], it will not become active",
+      "UniqueId": "ActivePathCidAssignmentFailed",
+      "splitArgs": [
+        {
+          "DefinationEncoding": "p",
+          "MacroVariableName": "arg1"
+        },
+        {
+          "DefinationEncoding": "u",
+          "MacroVariableName": "arg3"
+        }
+      ],
+      "macroName": "QuicTraceLogConnWarning"
+    },
     "AddCryptoFrame": {
       "ModuleProperites": {},
       "TraceString": "[conn][%p] Sending %hu crypto bytes, offset=%u",
@@ -13353,6 +13369,11 @@
         "UniquenessHash": "1f842f1b-027f-b5ec-e0ac-fc9491aeb629",
         "TraceID": "AckRangeMsg",
         "EncodingString": "[strm][%p] Received ack for %d bytes, offset=%llu, FF=0x%hx"
+      },
+      {
+        "UniquenessHash": "072e80ee-71ea-3429-e5ab-ea92765cb0be",
+        "TraceID": "ActivePathCidAssignmentFailed",
+        "EncodingString": "[conn][%p] Failed to assign a destination CID to Path[%u], it will not become active"
       },
       {
         "UniquenessHash": "cef32e9a-1355-7a31-bd2d-a458b02e214d",
