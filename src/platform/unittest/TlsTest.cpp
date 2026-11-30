@@ -35,45 +35,43 @@ bool IsWindows2019() { return OsRunner && strcmp(OsRunner, "windows-2019") == 0;
 bool IsWindows2022() { return OsRunner && strcmp(OsRunner, "windows-2022") == 0; }
 
 #ifdef QUIC_ENABLE_CA_CERTIFICATE_FILE_TESTS
-static int
-SetTestEnvironmentVariable(
-    _In_z_ const char* Name,
-    _In_opt_z_ const char* Value
-    )
-{
-#ifdef _WIN32
-    return _putenv_s(Name, Value == nullptr ? "" : Value);
-#else
-    return Value == nullptr ? unsetenv(Name) : setenv(Name, Value, 1);
-#endif
-}
-
-struct ScopedEnvironmentVariable {
-    const char* Name;
-    std::string OriginalValue;
-    bool HadOriginalValue;
-    bool IsSet;
+class ScopedEnvironmentVariable {
+public:
 
     ScopedEnvironmentVariable(
         _In_z_ const char* Name,
         _In_z_ const char* Value
-        ) :
-        Name(Name),
-        HadOriginalValue(getenv(Name) != nullptr),
-        IsSet(false)
+        ) : Name(Name)
     {
-        if (HadOriginalValue) {
-            OriginalValue = getenv(Name);
+        const char* ValueBeforeSet = getenv(Name);
+        if (ValueBeforeSet != nullptr) {
+            OriginalValue = ValueBeforeSet;
+            HadOriginalValue = true;
         }
-        IsSet = SetTestEnvironmentVariable(Name, Value) == 0;
+        SetSucceeded = setenv(Name, Value, 1) == 0;
     }
 
     ~ScopedEnvironmentVariable()
     {
-        SetTestEnvironmentVariable(
-            Name,
-            HadOriginalValue ? OriginalValue.c_str() : nullptr);
+        if (HadOriginalValue) {
+            setenv(Name, OriginalValue.c_str(), 1);
+        } else {
+            unsetenv(Name);
+        }
     }
+
+    ScopedEnvironmentVariable(const ScopedEnvironmentVariable&) = delete;
+    ScopedEnvironmentVariable& operator=(const ScopedEnvironmentVariable&) = delete;
+    ScopedEnvironmentVariable(ScopedEnvironmentVariable&&) = delete;
+    ScopedEnvironmentVariable& operator=(ScopedEnvironmentVariable&&) = delete;
+
+    bool IsSet() const { return SetSucceeded; }
+
+private:
+    const char* Name {nullptr};
+    std::string OriginalValue {};
+    bool HadOriginalValue {false};
+    bool SetSucceeded {false};
 };
 #endif
 
@@ -2108,10 +2106,12 @@ TEST_F(TlsTest, ClientCertificateDeferValidationCa)
 
 TEST_F(TlsTest, ClientCertificateDefaultStoreRejectedWithCaFile)
 {
+    // Make the client's CA trusted by OpenSSL's default store so rejection
+    // proves that the explicit CA file excludes default trust anchors.
     ScopedEnvironmentVariable DefaultCaFile(
         "SSL_CERT_FILE",
         ClientCaCertificateFile);
-    ASSERT_TRUE(DefaultCaFile.IsSet);
+    ASSERT_TRUE(DefaultCaFile.IsSet());
 
     CxPlatSecConfig ClientConfig;
     ClientConfig.Load(CaClientCertParams);
