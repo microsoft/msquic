@@ -85,6 +85,23 @@ QuicTestMtuSettings()
     MsQuicAlpn Alpn("MsQuicTest");
     {
         {
+            //
+            // Test the maximum MTU keeps its default when it is not set, even
+            // though larger values are supported.
+            //
+            MsQuicSettings Settings;
+            Settings.SetIdleTimeoutMs(3000);
+
+            MsQuicCredentialConfig ClientCredConfig;
+            MsQuicConfiguration ClientConfiguration(Registration, Alpn, Settings, ClientCredConfig);
+            TEST_QUIC_SUCCEEDED(ClientConfiguration.GetInitStatus());
+
+            Settings.IsSetFlags = 0;
+            TEST_QUIC_SUCCEEDED(ClientConfiguration.GetSettings(Settings));
+            TEST_EQUAL(1500, Settings.MaximumMtu);
+        }
+
+        {
             MsQuicSettings Settings;
 
             //
@@ -362,4 +379,115 @@ QuicTestMtuDiscovery(const MtuArgs& Params)
     QUIC_STATISTICS_V2 ServerStats;
     TEST_QUIC_SUCCEEDED(Listener.LastConnection->GetStatistics(&ServerStats));
     TEST_EQUAL(ServerExpectedMtu, ServerStats.SendPathMtu);
+}
+
+struct MtuJumboServerContext {
+    uint64_t BytesReceived {0};
+    CxPlatEvent AllDataReceived;
+};
+
+static QUIC_STATUS QUIC_API MtuJumboStreamCallback(_In_ MsQuicStream*, _In_opt_ void* Context, _Inout_ QUIC_STREAM_EVENT* Event) {
+    auto ServerContext = (MtuJumboServerContext*)Context;
+    if (Event->Type == QUIC_STREAM_EVENT_RECEIVE) {
+        ServerContext->BytesReceived += Event->RECEIVE.TotalBufferLength;
+    } else if (Event->Type == QUIC_STREAM_EVENT_PEER_SEND_SHUTDOWN) {
+        ServerContext->AllDataReceived.Set();
+    }
+    return QUIC_STATUS_SUCCESS;
+}
+
+static QUIC_STATUS QUIC_API MtuJumboConnectionCallback(_In_ MsQuicConnection*, _In_opt_ void* Context, _Inout_ QUIC_CONNECTION_EVENT* Event) {
+    if (Event->Type == QUIC_CONNECTION_EVENT_PEER_STREAM_STARTED) {
+        new(std::nothrow) MsQuicStream(Event->PEER_STREAM_STARTED.Stream, CleanUpAutoDelete, MtuJumboStreamCallback, Context);
+    }
+    return QUIC_STATUS_SUCCESS;
+}
+
+void
+QuicTestMtuDiscoveryJumbo(const MtuJumboArgs& Params)
+{
+    //
+    // The connection opts in to the largest supported MTU. A path that supports
+    // less than that is simulated by dropping every packet larger than the path
+    // MTU.
+    //
+    const uint16_t MaximumMtu = 9000;
+    const uint16_t ExpectedMtu = Params.PathMtu;
+    const uint32_t DiscoveryTimeoutMs = 60000;
+    const uint32_t DataSendCount = 16;
+
+    MsQuicRegistration Registration(true);
+    TEST_QUIC_SUCCEEDED(Registration.GetInitStatus());
+
+    MsQuicAlpn Alpn("MsQuicTest");
+    MsQuicSettings Settings;
+    Settings.
+        SetMaximumMtu(MaximumMtu).
+        SetPeerUnidiStreamCount(1).
+        SetIdleTimeoutMs(30000).
+        SetDisconnectTimeoutMs(30000);
+
+    MsQuicConfiguration ServerConfiguration(Registration, Alpn, Settings, ServerSelfSignedCredConfig);
+    TEST_QUIC_SUCCEEDED(ServerConfiguration.GetInitStatus());
+
+    MsQuicCredentialConfig ClientCredConfig;
+    MsQuicConfiguration ClientConfiguration(Registration, Alpn, Settings, ClientCredConfig);
+    TEST_QUIC_SUCCEEDED(ClientConfiguration.GetInitStatus());
+
+    MtuJumboServerContext ServerContext;
+    MsQuicAutoAcceptListener Listener(Registration, ServerConfiguration, MtuJumboConnectionCallback, &ServerContext);
+    TEST_QUIC_SUCCEEDED(Listener.GetInitStatus());
+    QUIC_ADDRESS_FAMILY QuicAddrFamily = (Params.Family == 4) ? QUIC_ADDRESS_FAMILY_INET : QUIC_ADDRESS_FAMILY_INET6;
+    QuicAddr ServerLocalAddr(QuicAddrFamily);
+    TEST_QUIC_SUCCEEDED(Listener.Start(Alpn, &ServerLocalAddr.SockAddr));
+    TEST_QUIC_SUCCEEDED(Listener.GetLocalAddr(ServerLocalAddr));
+
+    uint16_t DropPacketSize = (Params.PathMtu < MaximumMtu) ? Params.PathMtu : 0;
+    MtuDropHelper PathLimiter(DropPacketSize, ServerLocalAddr.GetPort(), DropPacketSize);
+
+    MsQuicConnection Connection(Registration);
+    TEST_QUIC_SUCCEEDED(Connection.GetInitStatus());
+    TEST_QUIC_SUCCEEDED(Connection.Start(ClientConfiguration, ServerLocalAddr.GetFamily(), QUIC_TEST_LOOPBACK_FOR_AF(ServerLocalAddr.GetFamily()), ServerLocalAddr.GetPort()));
+
+    //
+    // Discovery probes in small increments, so wait for both sides to reach the
+    // expected MTU instead of using a fixed delay.
+    //
+    QUIC_STATISTICS_V2 ClientStats {};
+    QUIC_STATISTICS_V2 ServerStats {};
+    for (uint32_t WaitedMs = 0; WaitedMs < DiscoveryTimeoutMs; WaitedMs += 100) {
+        TEST_QUIC_SUCCEEDED(Connection.GetStatistics(&ClientStats));
+        MsQuicConnection* ServerConnection = Listener.LastConnection;
+        if (ServerConnection != nullptr) {
+            TEST_QUIC_SUCCEEDED(ServerConnection->GetStatistics(&ServerStats));
+            if (ClientStats.SendPathMtu == ExpectedMtu && ServerStats.SendPathMtu == ExpectedMtu) {
+                break;
+            }
+        }
+        CxPlatSleep(100);
+    }
+    TEST_EQUAL(ExpectedMtu, ClientStats.SendPathMtu);
+    TEST_EQUAL(ExpectedMtu, ServerStats.SendPathMtu);
+
+    //
+    // Ensure data is delivered using the discovered MTU.
+    //
+    MsQuicStream Stream(Connection, QUIC_STREAM_OPEN_FLAG_UNIDIRECTIONAL);
+    TEST_QUIC_SUCCEEDED(Stream.GetInitStatus());
+
+    uint8_t RawBuffer[4096] = {};
+    QUIC_BUFFER Buffer { sizeof(RawBuffer), RawBuffer };
+    TEST_QUIC_SUCCEEDED(Stream.Send(&Buffer, 1, QUIC_SEND_FLAG_START));
+    for (uint32_t i = 1; i < DataSendCount - 1; i++) {
+        TEST_QUIC_SUCCEEDED(Stream.Send(&Buffer, 1, QUIC_SEND_FLAG_NONE));
+    }
+    TEST_QUIC_SUCCEEDED(Stream.Send(&Buffer, 1, QUIC_SEND_FLAG_FIN));
+
+    TEST_TRUE(ServerContext.AllDataReceived.WaitTimeout(TestWaitTimeout));
+    TEST_EQUAL((uint64_t)DataSendCount * sizeof(RawBuffer), ServerContext.BytesReceived);
+
+    TEST_QUIC_SUCCEEDED(Connection.GetStatistics(&ClientStats));
+    TEST_EQUAL(ExpectedMtu, ClientStats.SendPathMtu);
+
+    Connection.Shutdown(1);
 }
