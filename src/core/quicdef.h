@@ -295,7 +295,7 @@ CXPLAT_STATIC_ASSERT(QUIC_INITIAL_PACKET_LENGTH >= QUIC_MIN_INITIAL_PACKET_LENGT
 //
 // The maximum IP MTU DPLPMTUD will use by default.
 //
-#define QUIC_DPLPMTUD_DEFAULT_MAX_MTU           1500
+#define QUIC_DPLPMTUD_DEFAULT_MAX_MTU           9000
 
 //
 // The maximum time an app callback can take before we log a warning.
