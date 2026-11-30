@@ -85,6 +85,23 @@ QuicTestMtuSettings()
     MsQuicAlpn Alpn("MsQuicTest");
     {
         {
+            //
+            // Test the maximum MTU keeps its default when it is not set, even
+            // though larger values are supported.
+            //
+            MsQuicSettings Settings;
+            Settings.SetIdleTimeoutMs(3000);
+
+            MsQuicCredentialConfig ClientCredConfig;
+            MsQuicConfiguration ClientConfiguration(Registration, Alpn, Settings, ClientCredConfig);
+            TEST_QUIC_SUCCEEDED(ClientConfiguration.GetInitStatus());
+
+            Settings.IsSetFlags = 0;
+            TEST_QUIC_SUCCEEDED(ClientConfiguration.GetSettings(Settings));
+            TEST_EQUAL(1500, Settings.MaximumMtu);
+        }
+
+        {
             MsQuicSettings Settings;
 
             //
@@ -390,11 +407,11 @@ void
 QuicTestMtuDiscoveryJumbo(const MtuJumboArgs& Params)
 {
     //
-    // The library default maximum MTU is used (no MTU settings are applied).
-    // A path that supports less than that is simulated by dropping every
-    // packet larger than the path MTU.
+    // The connection opts in to the largest supported MTU. A path that supports
+    // less than that is simulated by dropping every packet larger than the path
+    // MTU.
     //
-    const uint16_t DefaultMaximumMtu = 9000;
+    const uint16_t MaximumMtu = 9000;
     const uint16_t ExpectedMtu = Params.PathMtu;
     const uint32_t DiscoveryTimeoutMs = 60000;
     const uint32_t DataSendCount = 16;
@@ -405,6 +422,7 @@ QuicTestMtuDiscoveryJumbo(const MtuJumboArgs& Params)
     MsQuicAlpn Alpn("MsQuicTest");
     MsQuicSettings Settings;
     Settings.
+        SetMaximumMtu(MaximumMtu).
         SetPeerUnidiStreamCount(1).
         SetIdleTimeoutMs(30000).
         SetDisconnectTimeoutMs(30000);
@@ -416,10 +434,6 @@ QuicTestMtuDiscoveryJumbo(const MtuJumboArgs& Params)
     MsQuicConfiguration ClientConfiguration(Registration, Alpn, Settings, ClientCredConfig);
     TEST_QUIC_SUCCEEDED(ClientConfiguration.GetInitStatus());
 
-    MsQuicSettings DefaultSettings;
-    TEST_QUIC_SUCCEEDED(ClientConfiguration.GetSettings(DefaultSettings));
-    TEST_EQUAL(DefaultMaximumMtu, DefaultSettings.MaximumMtu);
-
     MtuJumboServerContext ServerContext;
     MsQuicAutoAcceptListener Listener(Registration, ServerConfiguration, MtuJumboConnectionCallback, &ServerContext);
     TEST_QUIC_SUCCEEDED(Listener.GetInitStatus());
@@ -428,7 +442,7 @@ QuicTestMtuDiscoveryJumbo(const MtuJumboArgs& Params)
     TEST_QUIC_SUCCEEDED(Listener.Start(Alpn, &ServerLocalAddr.SockAddr));
     TEST_QUIC_SUCCEEDED(Listener.GetLocalAddr(ServerLocalAddr));
 
-    uint16_t DropPacketSize = (Params.PathMtu < DefaultMaximumMtu) ? Params.PathMtu : 0;
+    uint16_t DropPacketSize = (Params.PathMtu < MaximumMtu) ? Params.PathMtu : 0;
     MtuDropHelper PathLimiter(DropPacketSize, ServerLocalAddr.GetPort(), DropPacketSize);
 
     MsQuicConnection Connection(Registration);

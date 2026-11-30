@@ -1244,9 +1244,7 @@ QuicTestConnectAndIdle(
     MsQuicAlpn Alpn("MsQuicTest");
 
     MsQuicSettings Settings;
-    // MTU discovery probes keep the connection active, so bound the search to
-    // finish well within the idle period.
-    Settings.SetIdleTimeoutMs(3000).SetMaximumMtu(1500);
+    Settings.SetIdleTimeoutMs(3000);
 
     MsQuicConfiguration ServerConfiguration(Registration, Alpn, Settings, ServerSelfSignedCredConfig);
     TEST_TRUE(ServerConfiguration.IsValid());
