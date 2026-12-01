@@ -3759,6 +3759,11 @@ QuicConnGetKeyOrDeferDatagram(
     _In_ QUIC_RX_PACKET* Packet
     )
 {
+    //
+    // Defer 0-RTT packets with an installed read key until ticket validation
+    // completes. Without a read key, packets may be deferred while awaiting
+    // key installation or dropped if the key was discarded after ticket rejection.
+    //
     const BOOLEAN DeferForTicketValidation =
         Packet->KeyType == QUIC_PACKET_KEY_0_RTT &&
         Connection->Crypto.TicketValidationPending &&

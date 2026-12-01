@@ -1860,6 +1860,23 @@ DeferredTicketValidationAcceptConnection(
 }
 
 //
+// Waits until the per-connection receive-byte counter observes another datagram.
+//
+static
+QUIC_STATUS
+DeferredTicketValidationWaitForDatagram(
+    _In_ TestConnection& Connection,
+    uint64_t PreviousRecvTotalBytes
+    )
+{
+    return TryUntil(10, 2000, [&]() {
+        return Connection.GetStatistics().RecvTotalBytes != PreviousRecvTotalBytes ?
+            QUIC_STATUS_SUCCESS :
+            QUIC_STATUS_CONTINUE;
+    });
+}
+
+//
 // Queues 0-RTT stream data while the server's ticket decision is pending.
 // The Accept case verifies delivery after resumption with the 0-RTT indication.
 // The Reject case verifies a full handshake and delivery without that indication.
@@ -1971,12 +1988,8 @@ QuicTestDeferredTicketValidationData(
     // Wait until the server receives a new datagram. RecvTotalBytes advances
     // before packet admission, whether the stream packet is deferred or processed.
     //
-    uint32_t Tries = 0;
-    while (Server->GetStatistics().RecvTotalBytes == ServerRecvBytes &&
-        ++Tries < 200) {
-        CxPlatSleep(10);
-    }
-    TEST_NOT_EQUAL(ServerRecvBytes, Server->GetStatistics().RecvTotalBytes);
+    TEST_QUIC_SUCCEEDED(
+        DeferredTicketValidationWaitForDatagram(*Server, ServerRecvBytes));
 
     const uint64_t ServerStreamBytesBeforeDecision =
         Server->GetStatistics().RecvTotalStreamBytes;
