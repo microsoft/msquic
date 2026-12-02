@@ -37,6 +37,7 @@ TestConnection::TestConnection(
     CxPlatEventInitialize(&EventShutdownComplete, TRUE, FALSE);
     CxPlatEventInitialize(&EventResumptionTicketReceived, TRUE, FALSE);
     CxPlatEventInitialize(&EventPeerCertReceived, TRUE, FALSE);
+    CxPlatEventInitialize(&EventResumed, TRUE, FALSE);
 
     if (QuicConnection == nullptr) {
         TEST_FAILURE("Invalid handle passed into TestConnection.");
@@ -72,6 +73,7 @@ TestConnection::TestConnection(
     CxPlatEventInitialize(&EventShutdownComplete, TRUE, FALSE);
     CxPlatEventInitialize(&EventResumptionTicketReceived, TRUE, FALSE);
     CxPlatEventInitialize(&EventPeerCertReceived, TRUE, FALSE);
+    CxPlatEventInitialize(&EventResumed, TRUE, FALSE);
 
     QUIC_STATUS Status =
         MsQuic->ConnectionOpen(
@@ -92,6 +94,7 @@ TestConnection::TestConnection(
 TestConnection::~TestConnection()
 {
     MsQuic->ConnectionClose(QuicConnection);
+    CxPlatEventUninitialize(EventResumed);
     CxPlatEventUninitialize(EventPeerCertReceived);
     CxPlatEventUninitialize(EventResumptionTicketReceived);
     CxPlatEventUninitialize(EventShutdownComplete);
@@ -244,6 +247,16 @@ TestConnection::WaitForPeerCertReceived()
 {
     if (!CxPlatEventWaitWithTimeout(EventPeerCertReceived, GetWaitTimeout())) {
         TEST_FAILURE("WaitForPeerCertReceived timed out after %u ms.", GetWaitTimeout());
+        return false;
+    }
+    return true;
+}
+
+bool
+TestConnection::WaitForResumed()
+{
+    if (!CxPlatEventWaitWithTimeout(EventResumed, GetWaitTimeout())) {
+        TEST_FAILURE("WaitForResumed timed out after %u ms.", GetWaitTimeout());
         return false;
     }
     return true;
@@ -1013,6 +1026,7 @@ TestConnection::HandleConnectionEvent(
         }
         break;
     case QUIC_CONNECTION_EVENT_RESUMED:
+        CxPlatEventSet(EventResumed);
         return ExpectedCustomTicketValidationResult;
 
     default:

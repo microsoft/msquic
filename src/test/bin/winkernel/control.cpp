@@ -537,6 +537,7 @@ size_t QUIC_IOCTL_BUFFER_SIZES[] =
     0,
     0,
     sizeof(INT32),                           // IOCTL_QUIC_RUN_PATH_VALIDATION_LAST_PATH_CLOSE
+    sizeof(BOOLEAN),                         // IOCTL_QUIC_RUN_DEFERRED_TICKET_VALIDATION_DATA
 };
 
 CXPLAT_STATIC_ASSERT(
@@ -578,6 +579,7 @@ typedef union {
     QUIC_HANDSHAKE_LOSS_PARAMS HandshakeLossParams;
     BOOLEAN ClientShutdown;
     BOOLEAN EnableResumption;
+    BOOLEAN AcceptTicket;
     QUIC_RUN_CONNECTION_POOL_CREATE_PARAMS ConnPoolCreateParams;
 } QUIC_IOCTL_PARAMS;
 
@@ -1042,6 +1044,11 @@ QuicTestCtlEvtIoDeviceControl(
 
     case IOCTL_QUIC_RUN_CUSTOM_CLIENT_CERT_VALIDATION_AFTER_SHUTDOWN:
         QuicTestCtlRun(QuicTestCustomClientCertValidationAfterShutdown());
+        break;
+
+    case IOCTL_QUIC_RUN_DEFERRED_TICKET_VALIDATION_DATA:
+        CXPLAT_FRE_ASSERT(Params != nullptr);
+        QuicTestCtlRun(QuicTestDeferredTicketValidationData(Params->AcceptTicket != FALSE));
         break;
 
 #ifdef QUIC_API_ENABLE_PREVIEW_FEATURES

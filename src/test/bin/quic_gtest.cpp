@@ -1181,6 +1181,36 @@ TEST(Handshake, CustomClientCertValidationAfterShutdown) {
     }
 }
 
+struct WithAcceptTicket :
+    public testing::TestWithParam<bool> {
+};
+
+//
+// Accept verifies queued early data is delivered after the pending ticket
+// decision succeeds. Reject verifies the reliable payload is delivered after
+// a full handshake without the 0-RTT indication.
+//
+TEST_P(WithAcceptTicket, DeferredTicketValidationData) {
+    TestLogger Logger("QuicTestDeferredTicketValidationData");
+#ifdef QUIC_DISABLE_0RTT_TESTS
+    GTEST_SKIP_("The configured TLS provider does not support 0-RTT.");
+#endif
+    if (TestingKernelMode) {
+        BOOLEAN AcceptTicket = GetParam() ? TRUE : FALSE;
+        ASSERT_TRUE(DriverClient.Run(IOCTL_QUIC_RUN_DEFERRED_TICKET_VALIDATION_DATA, AcceptTicket));
+    } else {
+        QuicTestDeferredTicketValidationData(GetParam());
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Handshake,
+    WithAcceptTicket,
+    testing::Values(true, false),
+    [](const testing::TestParamInfo<bool>& info) {
+        return info.param ? "Accept" : "Reject";
+    });
+
 TEST_P(WithHandshakeArgs6, ConnectClientCertificate) {
 #ifdef QUIC_TEST_SCHANNEL_FLAGS
     if (IsWindows2022()) GTEST_SKIP(); // Not supported with Schannel on WS2022
