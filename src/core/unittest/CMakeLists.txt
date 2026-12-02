@@ -5,6 +5,7 @@ set(SOURCES
     main.cpp
     FrameTest.cpp
     PacketNumberTest.cpp
+    PathTest.cpp
     PartitionTest.cpp
     RangeTest.cpp
     RecvBufferTest.cpp
