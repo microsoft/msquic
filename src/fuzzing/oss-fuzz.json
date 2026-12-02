@@ -1,0 +1,6 @@
+{
+  "targets": [
+    {"name": "fuzz"},
+    {"name": "spinquic"}
+  ]
+}
