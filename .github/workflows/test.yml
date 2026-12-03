@@ -50,6 +50,47 @@ permissions:
   issues: write
 
 jobs:
+  test-encrypted-client-hello:
+    name: OpenSSL Encrypted ClientHello
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ inputs.ref }}
+    - run: git submodule update --init --depth 1 submodules/googletest
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: openssl/openssl
+        ref: e6d19b7ea82019f3b12f1dc6c291e4d7bda36e39 # OpenSSL 4.1.1
+        path: openssl-ech
+        persist-credentials: false
+    - name: Build OpenSSL with ECH
+      working-directory: openssl-ech
+      run: |
+        ./config no-tests no-shared --prefix="$RUNNER_TEMP/openssl-ech" --libdir=lib
+        make -j"$(nproc)" build_sw
+        make install_sw
+    - name: Build the native tests against external OpenSSL
+      run: |
+        cmake -S . -B build-ech -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+          -DQUIC_TLS_LIB=openssl -DQUIC_OPENSSL_ROOT_DIR="$RUNNER_TEMP/openssl-ech" \
+          -DQUIC_BUILD_TEST=ON -DQUIC_BUILD_TOOLS=OFF -DQUIC_BUILD_PERF=OFF
+        cmake --build build-ech --target msquictest --parallel
+    - name: Exercise ECH negotiation and parameter validation
+      shell: pwsh
+      run: |
+        $tests = 'Handshake.EncryptedClientHello', 'ParameterValidation.EncryptedClientHello'
+        & ./build-ech/bin/Debug/msquictest "--gtest_filter=$($tests -join ':')" --gtest_output=xml:ech-results.xml
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        [xml]$results = Get-Content -Raw ech-results.xml
+        $completed = $results.SelectNodes("//testcase[@status='run' and @result='completed']") |
+          ForEach-Object { "$($_.classname).$($_.name)" }
+        foreach ($test in $tests) {
+          if ($test -notin $completed) { throw "Required ECH test did not run: $test" }
+        }
+
   build-windows-kernel:
     name: Build WinKernel
     strategy:
@@ -336,7 +377,7 @@ jobs:
   Complete:
     name: BVT Complete
     if: always()
-    needs: [bvt, bvt-kernel, interop]
+    needs: [bvt, bvt-kernel, interop, test-encrypted-client-hello]
     runs-on: ubuntu-latest
     permissions: {} # No need for any permissions.
     steps:
