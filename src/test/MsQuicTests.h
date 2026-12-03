@@ -238,6 +238,11 @@ void
 QuicTestCustomClientCertValidationAfterShutdown();
 
 void
+QuicTestDeferredTicketValidationData(
+    bool AcceptTicket
+    );
+
+void
 QuicTestConnectClientCertificate(
     _In_ int Family,
     _In_ bool UseClientCertificate
@@ -1435,4 +1440,8 @@ struct QUIC_RUN_CONNECTION_POOL_CREATE_PARAMS {
     QUIC_CTL_CODE(138, METHOD_BUFFERED, FILE_WRITE_DATA)
     // int - Family
 
-#define QUIC_MAX_IOCTL_FUNC_CODE 138
+#define IOCTL_QUIC_RUN_DEFERRED_TICKET_VALIDATION_DATA \
+    QUIC_CTL_CODE(139, METHOD_BUFFERED, FILE_WRITE_DATA)
+    // BOOLEAN - AcceptTicket
+
+#define QUIC_MAX_IOCTL_FUNC_CODE 139
