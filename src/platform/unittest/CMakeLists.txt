@@ -31,6 +31,11 @@ endif()
 
 target_link_libraries(msquicplatformtest inc gtest warnings logging base_link)
 
+if(QUIC_TLS_LIB STREQUAL "openssl" OR QUIC_TLS_LIB STREQUAL "quictls")
+    # Inspect serialized sessions through the public API even when MsQuic's symbols are prefixed.
+    target_link_libraries(msquicplatformtest OpenSSLQuic)
+endif()
+
 if (WIN32)
     target_link_libraries(msquicplatformtest oldnames)
 endif()

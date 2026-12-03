@@ -6,6 +6,11 @@
 --*/
 
 #define _CRT_SECURE_NO_WARNINGS 1
+#ifdef QUIC_TEST_OPENSSL_FLAGS
+#include <memory>
+#include <openssl/pem.h>
+#include <openssl/ssl.h>
+#endif
 #include "main.h"
 #include "msquic.h"
 #include "quic_tls.h"
@@ -1281,6 +1286,43 @@ TEST_F(TlsTest, HandshakeParallel)
 }
 
 #ifndef QUIC_DISABLE_0RTT_TESTS
+#ifdef QUIC_TEST_OPENSSL_FLAGS
+TEST_P(TlsTest, AcceptedCertificateResultSurvivesResumptionTicket)
+{
+    const bool DeferValidation = GetParam();
+    CxPlatClientSecConfig ClientConfig(
+        QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED |
+        QUIC_CREDENTIAL_FLAG_USE_PORTABLE_CERTIFICATES |
+        QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION |
+        (DeferValidation ? QUIC_CREDENTIAL_FLAG_DEFER_CERTIFICATE_VALIDATION :
+            QUIC_CREDENTIAL_FLAG_NO_CERTIFICATE_VALIDATION));
+    CxPlatServerSecConfig ServerConfig;
+    TlsContext ServerContext, ClientContext;
+    if (DeferValidation) {
+        ClientContext.ExpectedValidationStatus = QUIC_STATUS_CERT_UNTRUSTED_ROOT;
+    }
+    ClientContext.InitializeClient(ClientConfig);
+    ServerContext.InitializeServer(ServerConfig);
+    DoHandshake(ServerContext, ClientContext, DefaultFragmentSize, true);
+    ASSERT_TRUE(ClientContext.ReceivedPeerCertificate);
+    const QUIC_BUFFER& Ticket = ClientContext.ReceivedSessionTicket;
+    ASSERT_NE(nullptr, Ticket.Buffer);
+
+    std::unique_ptr<BIO, decltype(&BIO_free)> Bio(BIO_new_mem_buf(Ticket.Buffer, (int)Ticket.Length), BIO_free);
+    ASSERT_NE(nullptr, Bio);
+    std::unique_ptr<SSL_SESSION, decltype(&SSL_SESSION_free)> Session(
+        PEM_read_bio_SSL_SESSION(Bio.get(), nullptr, nullptr, nullptr), SSL_SESSION_free);
+    ASSERT_NE(nullptr, Session);
+    ASSERT_NE(nullptr, SSL_SESSION_get0_peer(Session.get()));
+    std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> Context(SSL_CTX_new(TLS_client_method()), SSL_CTX_free);
+    ASSERT_NE(nullptr, Context);
+    std::unique_ptr<SSL, decltype(&SSL_free)> Client(SSL_new(Context.get()), SSL_free);
+    ASSERT_NE(nullptr, Client);
+    ASSERT_EQ(1, SSL_set_session(Client.get(), Session.get()));
+    EXPECT_EQ(X509_V_OK, SSL_get_verify_result(Client.get()));
+}
+#endif
+
 TEST_F(TlsTest, HandshakeResumption)
 {
     CxPlatClientSecConfig ClientConfig;
