@@ -122,6 +122,7 @@ QuicConnAlloc(
     Connection->Settings.IsSetFlags = 0; // Just grab the global values, not IsSet flags.
     CxPlatDispatchLockInitialize(&Connection->ReceiveQueueLock);
     CxPlatListInitializeHead(&Connection->DestCids);
+    CxPlatListInitializeHead(&Connection->DestCidsPendingDeletion);
     QuicStreamSetInitialize(&Connection->Streams);
     QuicSendBufferInitialize(&Connection->SendBuffer);
     QuicOperationQueueInitialize(&Connection->OperQ);
@@ -297,6 +298,14 @@ Error:
                 Link);
         CXPLAT_FREE(CID, QUIC_POOL_CIDLIST);
     }
+    while (!CxPlatListIsEmpty(&Connection->DestCidsPendingDeletion)) {
+        QUIC_CID_LIST_ENTRY *CID =
+            CXPLAT_CONTAINING_RECORD(
+                CxPlatListRemoveHead(&Connection->DestCidsPendingDeletion),
+                QUIC_CID_LIST_ENTRY,
+                Link);
+        CXPLAT_FREE(CID, QUIC_POOL_CIDLIST);
+    }
     QuicConnRelease(Connection, QUIC_CONN_REF_HANDLE_OWNER);
 
     return Status;
@@ -345,6 +354,14 @@ QuicConnFree(
         QUIC_CID_LIST_ENTRY *CID =
             CXPLAT_CONTAINING_RECORD(
                 CxPlatListRemoveHead(&Connection->DestCids),
+                QUIC_CID_LIST_ENTRY,
+                Link);
+        CXPLAT_FREE(CID, QUIC_POOL_CIDLIST);
+    }
+    while (!CxPlatListIsEmpty(&Connection->DestCidsPendingDeletion)) {
+        QUIC_CID_LIST_ENTRY *CID =
+            CXPLAT_CONTAINING_RECORD(
+                CxPlatListRemoveHead(&Connection->DestCidsPendingDeletion),
                 QUIC_CID_LIST_ENTRY,
                 Link);
         CXPLAT_FREE(CID, QUIC_POOL_CIDLIST);
@@ -954,12 +971,12 @@ QuicConnGenerateNewSourceCid(
     return SourceCid;
 }
 
-uint8_t
+uint32_t
 QuicConnSourceCidsCount(
     _In_ const QUIC_CONNECTION* Connection
     )
 {
-    uint8_t Count = 0;
+    uint32_t Count = 0;
     const CXPLAT_SLIST_ENTRY* Entry = Connection->SourceCids.Next;
     while (Entry != NULL) {
         ++Count;
@@ -992,7 +1009,7 @@ QuicConnGenerateNewSourceCids(
     // limit). Otherwise, just generate whatever number we need to hit the
     // limit.
     //
-    uint8_t NewCidCount;
+    uint32_t NewCidCount;
     if (ReplaceExistingCids) {
         NewCidCount = Connection->SourceCidLimit;
         CXPLAT_SLIST_ENTRY* Entry = Connection->SourceCids.Next;
@@ -1015,7 +1032,7 @@ QuicConnGenerateNewSourceCids(
             return;
         }
     } else {
-        uint8_t CurrentCidCount = QuicConnSourceCidsCount(Connection);
+        uint32_t CurrentCidCount = QuicConnSourceCidsCount(Connection);
         CXPLAT_DBG_ASSERT(CurrentCidCount <= Connection->SourceCidLimit);
         if (CurrentCidCount < Connection->SourceCidLimit) {
             NewCidCount = Connection->SourceCidLimit - CurrentCidCount;
@@ -1024,7 +1041,7 @@ QuicConnGenerateNewSourceCids(
         }
     }
 
-    for (uint8_t i = 0; i < NewCidCount; ++i) {
+    for (uint32_t i = 0; i < NewCidCount; ++i) {
         if (QuicConnGenerateNewSourceCid(Connection, FALSE) == NULL) {
             break;
         }
@@ -1074,8 +1091,8 @@ QuicConnRetireCid(
     DestCid->CID.NeedsToSend = TRUE;
     QuicSendSetSendFlag(&Connection->Send, QUIC_CONN_SEND_FLAG_RETIRE_CONNECTION_ID);
 
-    Connection->RetiredDestCidCount++;
-    if (Connection->RetiredDestCidCount > 8 * QUIC_ACTIVE_CONNECTION_ID_LIMIT) {
+    Connection->DestCidsPendingDeletionCount++;
+    if (Connection->DestCidsPendingDeletionCount > 8 * QUIC_ACTIVE_CONNECTION_ID_LIMIT) {
         QuicTraceEvent(
             ConnError,
             "[conn][%p] ERROR, %s.",
@@ -2025,6 +2042,13 @@ QuicConnRestart(
 
     for (uint32_t i = 0; i < ARRAYSIZE(Connection->Packets); ++i) {
         CXPLAT_DBG_ASSERT(Connection->Packets[i] != NULL);
+        if (Connection->Packets[i] == NULL) {
+            QuicConnFatalError(
+                Connection,
+                QUIC_STATUS_INTERNAL_ERROR,
+                "NULL packet space in QuicConnRestart");
+            return;
+        }
         QuicPacketSpaceReset(Connection->Packets[i]);
     }
 
@@ -3532,6 +3556,13 @@ QuicConnRecvVerNeg(
         }
     }
 
+    //
+    // The VN packet is valid and doesn't list our current version.
+    // Mark version negotiation as having occurred so we don't
+    // accept another VN packet.
+    //
+    Connection->Stats.VersionNegotiation = TRUE;
+
     if (SupportedVersion == 0) {
         //
         // No match! Connection failure.
@@ -3742,14 +3773,26 @@ QuicConnGetKeyOrDeferDatagram(
     _In_ QUIC_RX_PACKET* Packet
     )
 {
-    if (Packet->KeyType > Connection->Crypto.TlsState.ReadKey) {
+    //
+    // Defer 0-RTT packets with an installed read key until ticket validation
+    // completes. Without a read key, packets may be deferred while awaiting
+    // key installation or dropped if the key was discarded after ticket rejection.
+    //
+    const BOOLEAN DeferForTicketValidation =
+        Packet->KeyType == QUIC_PACKET_KEY_0_RTT &&
+        Connection->Crypto.TicketValidationPending &&
+        Connection->Crypto.TlsState.ReadKeys[QUIC_PACKET_KEY_0_RTT] != NULL;
+
+    if (Packet->KeyType > Connection->Crypto.TlsState.ReadKey ||
+        DeferForTicketValidation) {
 
         //
-        // We don't have the necessary key yet so try to defer the packet until
-        // we get the key.
+        // We can't process the packet yet, so try to defer it until the
+        // necessary key or validation result is available.
         //
 
-        if (Packet->KeyType == QUIC_PACKET_KEY_0_RTT &&
+        if (!DeferForTicketValidation &&
+            Packet->KeyType == QUIC_PACKET_KEY_0_RTT &&
             Connection->Crypto.TlsState.EarlyDataState != CXPLAT_TLS_EARLY_DATA_UNKNOWN) {
             //
             // We don't have the 0-RTT key, but we aren't in an unknown
@@ -3862,11 +3905,14 @@ QuicConnRecvHeader(
                 //
             } else if (QuicConnIsClient(Connection) &&
                 Packet->Invariant->LONG_HDR.Version == QUIC_VERSION_VER_NEG &&
-                !Connection->Stats.VersionNegotiation) {
+                !Connection->Stats.VersionNegotiation &&
+                !Connection->State.GotAuthenticatedPacket) {
                 //
-                // Version negotiation packet received.
+                // Version negotiation packet received. Per RFC 9000 §6.2,
+                // a client MUST discard any VN packet if it has received and
+                // successfully processed any other packet, including an
+                // earlier VN packet.
                 //
-                Connection->Stats.VersionNegotiation = TRUE;
                 QuicConnRecvVerNeg(Connection, Packet);
 
                 return FALSE;
@@ -4327,6 +4373,7 @@ QuicConnRecvDecryptAndAuthenticate(
     }
 
     Connection->Stats.Recv.ValidPackets++;
+    Connection->State.GotAuthenticatedPacket = TRUE;
 
     //
     // Validate the header's reserved bits now that the packet has been
@@ -4485,6 +4532,67 @@ QuicConnRecvDecryptAndAuthenticate(
 }
 
 //
+// Returns TRUE if the given frame type is allowed in 0-RTT packets
+// per RFC 9000 §12.5 Table 3, with additional security restrictions.
+//
+_IRQL_requires_max_(DISPATCH_LEVEL)
+BOOLEAN
+QuicFrameAllowedIn0Rtt(
+    _In_ uint64_t FrameType
+    )
+{
+    switch (FrameType) {
+    //
+    // Frames allowed in 0-RTT.
+    //
+    case QUIC_FRAME_PADDING:
+    case QUIC_FRAME_PING:
+    case QUIC_FRAME_RESET_STREAM:
+    case QUIC_FRAME_STOP_SENDING:
+    case QUIC_FRAME_STREAM:
+    case QUIC_FRAME_STREAM_1:
+    case QUIC_FRAME_STREAM_2:
+    case QUIC_FRAME_STREAM_3:
+    case QUIC_FRAME_STREAM_4:
+    case QUIC_FRAME_STREAM_5:
+    case QUIC_FRAME_STREAM_6:
+    case QUIC_FRAME_STREAM_7:
+    case QUIC_FRAME_MAX_DATA:
+    case QUIC_FRAME_MAX_STREAM_DATA:
+    case QUIC_FRAME_MAX_STREAMS:
+    case QUIC_FRAME_MAX_STREAMS_1:
+    case QUIC_FRAME_DATA_BLOCKED:
+    case QUIC_FRAME_STREAM_DATA_BLOCKED:
+    case QUIC_FRAME_STREAMS_BLOCKED:
+    case QUIC_FRAME_STREAMS_BLOCKED_1:
+    case QUIC_FRAME_NEW_CONNECTION_ID:
+    case QUIC_FRAME_PATH_CHALLENGE:
+    case QUIC_FRAME_CONNECTION_CLOSE:
+    case QUIC_FRAME_CONNECTION_CLOSE_1:
+    case QUIC_FRAME_RELIABLE_RESET_STREAM:
+    case QUIC_FRAME_DATAGRAM:
+    case QUIC_FRAME_DATAGRAM_1:
+        return TRUE;
+
+    //
+    // Frames rejected in 0-RTT.
+    //
+    case QUIC_FRAME_ACK:
+    case QUIC_FRAME_ACK_1:
+    case QUIC_FRAME_CRYPTO:
+    case QUIC_FRAME_NEW_TOKEN:
+    case QUIC_FRAME_RETIRE_CONNECTION_ID:
+    case QUIC_FRAME_PATH_RESPONSE:
+    case QUIC_FRAME_HANDSHAKE_DONE:
+    case QUIC_FRAME_ACK_FREQUENCY:
+    case QUIC_FRAME_IMMEDIATE_ACK:
+    case QUIC_FRAME_TIMESTAMP:
+    default:
+        return FALSE;
+    }
+}
+
+//
 // Reads the frames in a packet, and if everything is successful marks the
 // packet for acknowledgement and returns TRUE.
 //
@@ -4584,26 +4692,15 @@ QuicConnRecvFrames(
             }
 
         } else if (Packet->KeyType == QUIC_PACKET_KEY_0_RTT) {
-            switch (FrameType) {
-            //
-            // The following frames are are disallowed in 0-RTT.
-            //
-            case QUIC_FRAME_ACK:
-            case QUIC_FRAME_ACK_1:
-            case QUIC_FRAME_HANDSHAKE_DONE:
+            if (!QuicFrameAllowedIn0Rtt(FrameType)) {
                 QuicTraceEvent(
                     ConnErrorStatus,
                     "[conn][%p] ERROR, %u, %s.",
                     Connection,
                     (uint32_t)FrameType,
-                    "Disallowed frame type");
-                QuicConnTransportError(Connection, QUIC_ERROR_FRAME_ENCODING_ERROR);
+                    "Frame type not allowed in 0-RTT");
+                QuicConnTransportError(Connection, QUIC_ERROR_PROTOCOL_VIOLATION);
                 return FALSE;
-            //
-            // All other frame types are allowed.
-            //
-            default:
-                break;
             }
         }
 
