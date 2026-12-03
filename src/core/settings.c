@@ -122,6 +122,7 @@ QuicSettingsSetDefault(
     }
     if (!Settings->IsSet.MinimumMtu) {
         Settings->MinimumMtu = QUIC_DPLPMTUD_DEFAULT_MIN_MTU;
+        Settings->MinimumMtuInherited = FALSE;
     }
     if (!Settings->IsSet.MaximumMtu) {
         Settings->MaximumMtu = QUIC_DPLPMTUD_DEFAULT_MAX_MTU;
@@ -287,17 +288,14 @@ QuicSettingsCopy(
         }
     }
 
-    if (!Destination->IsSet.MinimumMtu && !Destination->IsSet.MaximumMtu) {
+    if (!Destination->IsSet.MinimumMtu &&
+        (!Destination->IsSet.MaximumMtu || Source->MinimumMtu <= Destination->MaximumMtu)) {
         Destination->MinimumMtu = Source->MinimumMtu;
+        Destination->MinimumMtuInherited = Source->IsSet.MinimumMtu || Source->MinimumMtuInherited;
+    }
+    if (!Destination->IsSet.MaximumMtu &&
+        (!Destination->IsSet.MinimumMtu || Source->MaximumMtu > Destination->MinimumMtu)) {
         Destination->MaximumMtu = Source->MaximumMtu;
-    } else if (Destination->IsSet.MinimumMtu && !Destination->IsSet.MaximumMtu) {
-        if (Source->MaximumMtu > Destination->MinimumMtu) {
-            Destination->MaximumMtu = Source->MaximumMtu;
-        }
-    } else if (Destination->IsSet.MaximumMtu && !Destination->IsSet.MinimumMtu) {
-        if (Source->MinimumMtu < Destination->MaximumMtu) {
-            Destination->MinimumMtu = Source->MinimumMtu;
-        }
     }
 
     if (!Destination->IsSet.MtuDiscoveryMissingProbeCount) {
@@ -631,8 +629,8 @@ QuicSettingApply(
             Destination->IsSet.MaximumMtu ? Destination->MaximumMtu : CXPLAT_MAX_MTU;
         if (Source->IsSet.MinimumMtu && (!Destination->IsSet.MinimumMtu || OverWrite)) {
             MinimumMtu = Source->MinimumMtu;
-            if (MinimumMtu < QUIC_DPLPMTUD_MIN_MTU) {
-                MinimumMtu = QUIC_DPLPMTUD_MIN_MTU;
+            if (MinimumMtu < QUIC_DPLPMTUD_MIN_IPV4_MTU) {
+                MinimumMtu = QUIC_DPLPMTUD_MIN_IPV4_MTU;
             } else if (MinimumMtu > CXPLAT_MAX_MTU) {
                 MinimumMtu = CXPLAT_MAX_MTU;
             }
@@ -645,6 +643,15 @@ QuicSettingApply(
                 MaximumMtu = CXPLAT_MAX_MTU;
             }
         }
+        // A configuration advertises a default of 1288, while a connection
+        // historically starts at 1248 unless a minimum was configured.
+        const QUIC_SETTINGS_INTERNAL* Defaults = OverWrite ? Destination : Source;
+        BOOLEAN InheritMinimumMtu =
+            !Destination->IsSet.MinimumMtu && !Source->IsSet.MinimumMtu &&
+            Defaults->MinimumMtuInherited && Defaults->MinimumMtu <= MaximumMtu;
+        if (InheritMinimumMtu) {
+            MinimumMtu = Defaults->MinimumMtu;
+        }
         if (MinimumMtu > MaximumMtu) {
             return FALSE;
         }
@@ -656,6 +663,7 @@ QuicSettingApply(
         }
         Destination->MinimumMtu = MinimumMtu;
         Destination->MaximumMtu = MaximumMtu;
+        Destination->MinimumMtuInherited = InheritMinimumMtu;
     } else if (Source->IsSet.MinimumMtu || Source->IsSet.MaximumMtu) {
         return FALSE;
     }
@@ -765,6 +773,26 @@ QuicSettingsCleanup(
     }
 }
 
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+static
+BOOLEAN
+QuicSettingsReadMtu(
+    _In_ CXPLAT_STORAGE* Storage,
+    _In_z_ const char* Name,
+    _Inout_ uint32_t* Mtu
+    )
+{
+    // The documented registry type is a DWORD. Also accept legacy 16-bit values.
+    uint32_t Value = 0;
+    uint32_t Length = sizeof(Value);
+    if (QUIC_SUCCEEDED(CxPlatStorageReadValue(Storage, Name, (uint8_t*)&Value, &Length)) &&
+        (Length == sizeof(uint32_t) || Length == sizeof(uint16_t))) {
+        *Mtu = Value;
+        return TRUE;
+    }
+    return FALSE;
+}
 
 _IRQL_requires_max_(PASSIVE_LEVEL)
 void
@@ -1250,23 +1278,14 @@ VersionSettingsFail:
         }
     }
 
-    uint16_t MinimumMtu = Settings->MinimumMtu;
-    uint16_t MaximumMtu = Settings->MaximumMtu;
+    uint32_t MinimumMtu = Settings->MinimumMtu;
+    uint32_t MaximumMtu = Settings->MaximumMtu;
+    BOOLEAN MinimumMtuFromStorage = FALSE;
     if (!Settings->IsSet.MinimumMtu) {
-        ValueLen = sizeof(MinimumMtu);
-        CxPlatStorageReadValue(
-            Storage,
-            QUIC_SETTING_MINIMUM_MTU,
-            (uint8_t*)&MinimumMtu,
-            &ValueLen);
+        MinimumMtuFromStorage = QuicSettingsReadMtu(Storage, QUIC_SETTING_MINIMUM_MTU, &MinimumMtu);
     }
     if (!Settings->IsSet.MaximumMtu) {
-        ValueLen = sizeof(MaximumMtu);
-        CxPlatStorageReadValue(
-            Storage,
-            QUIC_SETTING_MAXIMUM_MTU,
-            (uint8_t*)&MaximumMtu,
-            &ValueLen);
+        QuicSettingsReadMtu(Storage, QUIC_SETTING_MAXIMUM_MTU, &MaximumMtu);
     }
     if (MaximumMtu > CXPLAT_MAX_MTU) {
         MaximumMtu = CXPLAT_MAX_MTU;
@@ -1275,12 +1294,15 @@ VersionSettingsFail:
     }
     if (MinimumMtu > CXPLAT_MAX_MTU) {
         MinimumMtu = CXPLAT_MAX_MTU;
-    } else if (MinimumMtu < QUIC_DPLPMTUD_MIN_MTU) {
-        MinimumMtu = QUIC_DPLPMTUD_MIN_MTU;
+    } else if (MinimumMtu < QUIC_DPLPMTUD_MIN_IPV4_MTU) {
+        MinimumMtu = QUIC_DPLPMTUD_MIN_IPV4_MTU;
     }
     if (MinimumMtu <= MaximumMtu) {
-        Settings->MaximumMtu = MaximumMtu;
-        Settings->MinimumMtu = MinimumMtu;
+        Settings->MaximumMtu = (uint16_t)MaximumMtu;
+        Settings->MinimumMtu = (uint16_t)MinimumMtu;
+        if (MinimumMtuFromStorage) {
+            Settings->MinimumMtuInherited = TRUE;
+        }
     }
     if (!Settings->IsSet.MtuDiscoveryMissingProbeCount) {
         ValueLen = sizeof(Settings->MtuDiscoveryMissingProbeCount);

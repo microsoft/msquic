@@ -279,6 +279,34 @@ TEST(SettingsTest, TestAllGlobalSettingsFieldsGet)
     ASSERT_EQ(FieldCount, (sizeof(Settings.IsSetFlags) * 8) - PopCount(Settings.IsSetFlags));
 }
 
+TEST(SettingsTest, InheritConfiguredMinimumMtu)
+{
+    const uint16_t Minima[] = {0, 1228, 1288, 1360};
+    for (uint16_t Requested : Minima) {
+        QUIC_SETTINGS_INTERNAL Global = {};
+        QuicSettingsSetDefault(&Global);
+        if (Requested != 0) {
+            Global.IsSet.MinimumMtu = TRUE;
+            Global.MinimumMtu = Requested;
+        }
+        QUIC_SETTINGS_INTERNAL Config = {};
+        QuicSettingsCopy(&Config, &Global);
+        EXPECT_EQ(Config.MinimumMtu, Requested ? Requested : 1288);
+
+        QUIC_SETTINGS_INTERNAL Unrelated = {};
+        Unrelated.IsSet.PacingEnabled = TRUE;
+        ASSERT_TRUE(QuicSettingApply(&Config, TRUE, TRUE, &Unrelated));
+        QUIC_SETTINGS_INTERNAL Connection = {};
+        ASSERT_TRUE(QuicSettingApply(&Connection, FALSE, TRUE, &Config));
+        EXPECT_EQ(Connection.MinimumMtu, Requested ? Requested : 1248);
+
+        Connection.IsSet.MinimumMtu = TRUE;
+        Connection.MinimumMtu = 1300;
+        ASSERT_TRUE(QuicSettingApply(&Connection, FALSE, TRUE, &Config));
+        EXPECT_EQ(Connection.MinimumMtu, 1300);
+    }
+}
+
 TEST(SettingsTest, StreamRecvWindowDefaultSetsIndividualLimits)
 {
     QUIC_SETTINGS_INTERNAL Source;
@@ -596,8 +624,18 @@ TEST(SettingsTest, QuicSettingsLoad_SetsFieldsFromStorage)
             sizeof(Value),
             (uint8_t*)&Value));
 
+    Value = 1228;
+    ASSERT_EQ(QUIC_STATUS_SUCCESS,
+        CxPlatStorageWriteValue(StorageGuard, QUIC_SETTING_MINIMUM_MTU,
+            CXPLAT_STORAGE_TYPE_UINT32, sizeof(Value), (uint8_t*)&Value));
+    uint16_t LegacyMaximumMtu = 1350;
+    ASSERT_EQ(QUIC_STATUS_SUCCESS,
+        CxPlatStorageWriteValue(StorageGuard, QUIC_SETTING_MAXIMUM_MTU,
+            CXPLAT_STORAGE_TYPE_BINARY, sizeof(LegacyMaximumMtu), (uint8_t*)&LegacyMaximumMtu));
+
     QUIC_SETTINGS_INTERNAL Settings;
     CxPlatZeroMemory(&Settings, sizeof(Settings));
+    QuicSettingsSetDefault(&Settings);
     QuicSettingsLoad(&Settings, StorageGuard);
 
     // Check that the values were loaded
@@ -605,6 +643,11 @@ TEST(SettingsTest, QuicSettingsLoad_SetsFieldsFromStorage)
     ASSERT_EQ(Settings.PacingEnabled, 0u);
     ASSERT_EQ(Settings.MigrationEnabled, 0u);
     ASSERT_EQ(Settings.MaxOperationsPerDrain, 7u);
+    ASSERT_EQ(Settings.MinimumMtu, 1228u);
+    ASSERT_EQ(Settings.MaximumMtu, 1350u);
+    QUIC_SETTINGS_INTERNAL Connection = {};
+    ASSERT_TRUE(QuicSettingApply(&Connection, FALSE, TRUE, &Settings));
+    EXPECT_EQ(Connection.MinimumMtu, 1228u);
 
     QuicSettingsDumpNew(&Settings);
 }

@@ -904,6 +904,9 @@ struct MtuDropHelper : public DatapathHook
     uint16_t ServerDropPacketSize;
     uint16_t ServerDropPort;
     uint16_t ClientDropPacketSize;
+    uint16_t InitialUdpPayload = 0;
+    CxPlatEvent InitialReceived;
+    CxPlatEvent FullServerDatagramReceived;
     MtuDropHelper(uint16_t ServerPacket, uint16_t ServerPort, uint16_t ClientPacket) :
         ServerDropPacketSize(ServerPacket), ServerDropPort(ServerPort),
         ClientDropPacketSize(ClientPacket) {
@@ -925,12 +928,20 @@ struct MtuDropHelper : public DatapathHook
             PacketSizeFromUdpPayloadSize(
                 QuicAddrGetFamily(&Datagram->Route->RemoteAddress),
                 Datagram->BufferLength);
+        const uint16_t LocalPort = QuicAddrGetPort(&Datagram->Route->LocalAddress);
+        const uint16_t RemotePort = QuicAddrGetPort(&Datagram->Route->RemoteAddress);
+        if (LocalPort == ServerDropPort && InitialUdpPayload == 0) {
+            InitialUdpPayload = Datagram->BufferLength;
+            InitialReceived.Set();
+        } else if (RemotePort == ServerDropPort && Datagram->BufferLength == 1200) {
+            FullServerDatagramReceived.Set();
+        }
         if (ServerDropPacketSize != 0 && PacketMtu > ServerDropPacketSize &&
-            QuicAddrGetPort(&Datagram->Route->RemoteAddress) == ServerDropPort) {
+            RemotePort == ServerDropPort) {
             return TRUE;
         }
         if (ClientDropPacketSize != 0 && PacketMtu > ClientDropPacketSize &&
-            QuicAddrGetPort(&Datagram->Route->RemoteAddress) != ServerDropPort) {
+            RemotePort != ServerDropPort) {
             return TRUE;
         }
         return FALSE;
