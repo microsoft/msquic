@@ -956,6 +956,17 @@ CxPlatTlsCertificateVerifyCallback(
                 return FALSE;
             }
 
+            const char* ReferenceName = TlsContext->ServerName;
+#ifdef CXPLAT_OPENSSL_ECH
+            if (!TlsContext->IsServer && TlsContext->EchConfigured) {
+                // OpenSSL switches the verification identity to public_name on ECH rejection.
+                ReferenceName = X509_VERIFY_PARAM_get0_host(SSL_get0_param(Ssl), 0);
+                if (ReferenceName == NULL) {
+                    X509_STORE_CTX_set_error(X509Ctx, X509_V_ERR_HOSTNAME_MISMATCH);
+                    return FALSE;
+                }
+            }
+#endif
             int OpenSSLCertLength = i2d_X509(Cert, &OpenSSLCertBuffer);
             if (OpenSSLCertLength <= 0) {
                 QuicTraceEvent(
@@ -968,7 +979,7 @@ CxPlatTlsCertificateVerifyCallback(
                     CxPlatCertVerifyRawCertificate(
                         OpenSSLCertBuffer,
                         OpenSSLCertLength,
-                        TlsContext->ServerName,
+                        ReferenceName,
                         TlsContext->SecConfig->Flags,
                         IsDeferredValidationOrClientAuth?
                             (uint32_t*)&ValidationResult :

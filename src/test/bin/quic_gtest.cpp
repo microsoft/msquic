@@ -522,6 +522,30 @@ TEST(Handshake, EncryptedClientHello) {
     QuicTestConnectionEncryptedClientHello();
 }
 
+TEST(Handshake, EncryptedClientHelloRejectionCertificate) {
+    if (TestingKernelMode) {
+        GTEST_SKIP() << "The kernel TLS provider does not support ECH.";
+    }
+    BOOLEAN Capable = FALSE;
+    uint32_t Size = sizeof(Capable);
+    ASSERT_EQ(QUIC_STATUS_SUCCESS,
+        MsQuic->GetParam(nullptr, QUIC_PARAM_GLOBAL_TLS_ECH_CAPABLE, &Size, &Capable));
+    if (!Capable) {
+        GTEST_SKIP() << "The selected TLS provider does not support ECH.";
+    }
+#ifdef _WIN32
+    QUIC_CREDENTIAL_CONFIG Cred{};
+    if (!CxPlatGetTestCertificate(CXPLAT_TEST_CERT_VALID_SERVER, CXPLAT_SELF_SIGN_CERT_USER,
+            QUIC_CREDENTIAL_TYPE_CERTIFICATE_CONTEXT, &Cred, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr)) {
+        GTEST_SKIP() << "The trusted localhost certificate from prepare-machine.ps1 -ForTest is required.";
+    }
+    QuicTestEncryptedClientHelloRejectionCertificate(Cred);
+    CxPlatFreeTestCert(&Cred);
+#else
+    QuicTestEncryptedClientHelloRejectionCertificate(ServerSelfSignedCredConfig);
+#endif
+}
+
 TEST(Handshake, ConnectionExportKeyingMaterial) {
     TestLogger Logger("QuicTestConnectionExportKeyingMaterial");
     if (TestingKernelMode) {
