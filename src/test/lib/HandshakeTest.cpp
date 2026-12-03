@@ -256,13 +256,15 @@ static void TestEchHandshake(EchHandshake Mode)
     MsQuicRegistration Registration(true);
     TEST_TRUE(Registration.IsValid());
     MsQuicAlpn Alpn("private");
+    MsQuicSettings Settings;
+    Settings.SetReliableResetEnabled(true).SetOneWayDelayEnabled(true);
     MsQuicConfiguration Server(Registration,
-        Mode == EchHandshake::ConfigurationAlpnMismatch ? MsQuicAlpn("other") : Alpn, ServerSelfSignedCredConfig);
+        Mode == EchHandshake::ConfigurationAlpnMismatch ? MsQuicAlpn("other") : Alpn, Settings, ServerSelfSignedCredConfig);
     MsQuicCredentialConfig ClientCred;
     if (Mode == EchHandshake::UntrustedName) {
         ClientCred.Flags = QUIC_CREDENTIAL_FLAG_CLIENT | QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION;
     }
-    MsQuicConfiguration ClientConfig(Registration, Alpn, ClientCred);
+    MsQuicConfiguration ClientConfig(Registration, Alpn, Settings, ClientCred);
     TEST_TRUE(Server.IsValid());
     TEST_TRUE(ClientConfig.IsValid());
     if (Mode != EchHandshake::NoOffer) {
@@ -295,6 +297,10 @@ static void TestEchHandshake(EchHandshake Mode)
         bool CoverName;
         bool CoverAlpn;
         bool PrivateAlpn;
+        unsigned ReliableResetEvents;
+        unsigned OneWayDelayEvents;
+        bool ReliableResetNegotiated;
+        bool BothDelayDirectionsNegotiated;
         QUIC_STATUS NameStatus;
         char InnerName[32];
         uint32_t NameLength;
@@ -309,6 +315,13 @@ static void TestEchHandshake(EchHandshake Mode)
                 Self->PrivateAlpn = Event->CONNECTED.NegotiatedAlpnLength == sizeof("private") - 1 &&
                     memcmp(Event->CONNECTED.NegotiatedAlpn, "private", sizeof("private") - 1) == 0;
                 Self->Connected.Set();
+            } else if (Event->Type == QUIC_CONNECTION_EVENT_RELIABLE_RESET_NEGOTIATED) {
+                ++Self->ReliableResetEvents;
+                Self->ReliableResetNegotiated = Event->RELIABLE_RESET_NEGOTIATED.IsNegotiated;
+            } else if (Event->Type == QUIC_CONNECTION_EVENT_ONE_WAY_DELAY_NEGOTIATED) {
+                ++Self->OneWayDelayEvents;
+                Self->BothDelayDirectionsNegotiated = Event->ONE_WAY_DELAY_NEGOTIATED.SendNegotiated &&
+                    Event->ONE_WAY_DELAY_NEGOTIATED.ReceiveNegotiated;
             }
             return QUIC_STATUS_SUCCESS;
         }
@@ -364,6 +377,10 @@ static void TestEchHandshake(EchHandshake Mode)
     TEST_TRUE(Client.HandshakeComplete);
     TEST_TRUE(Result.Connected.WaitTimeout(TestWaitTimeout));
     TEST_TRUE(Result.PrivateAlpn);
+    TEST_EQUAL(1u, Result.ReliableResetEvents);
+    TEST_EQUAL(1u, Result.OneWayDelayEvents);
+    TEST_TRUE(Result.ReliableResetNegotiated);
+    TEST_TRUE(Result.BothDelayDirectionsNegotiated);
     TEST_EQUAL((Mode == EchHandshake::CoverAlpn), Result.CoverAlpn);
     TEST_EQUAL((Mode != EchHandshake::NoOffer), Result.CoverName);
     if (Mode == EchHandshake::NoOffer) {

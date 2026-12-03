@@ -7798,7 +7798,10 @@ QuicConnApplyNewSettings(
             }
         }
 
-        if (QuicConnIsServer(Connection) &&
+        const BOOLEAN ServerHasPeerParameters =
+            QuicConnIsServer(Connection) && Connection->State.PeerTransportParameterValid;
+
+        if (ServerHasPeerParameters &&
             Connection->Settings.GreaseQuicBitEnabled &&
             (Connection->PeerTransportParams.Flags & QUIC_TP_FLAG_GREASE_QUIC_BIT) > 0) {
             //
@@ -7812,7 +7815,7 @@ QuicConnApplyNewSettings(
             Connection->Stats.GreaseBitNegotiated = TRUE;
         }
 
-        if (QuicConnIsServer(Connection) && Connection->Settings.ReliableResetEnabled) {
+        if (ServerHasPeerParameters && Connection->Settings.ReliableResetEnabled) {
             Connection->State.ReliableResetStreamNegotiated =
                 !!(Connection->PeerTransportParams.Flags & QUIC_TP_FLAG_RELIABLE_RESET_ENABLED);
 
@@ -7831,7 +7834,7 @@ QuicConnApplyNewSettings(
             QuicConnIndicateEvent(Connection, &Event);
         }
 
-        if (QuicConnIsServer(Connection) && Connection->Settings.OneWayDelayEnabled) {
+        if (ServerHasPeerParameters && Connection->Settings.OneWayDelayEnabled) {
             Connection->State.TimestampSendNegotiated = // Peer wants to recv, so we can send
                 !!(Connection->PeerTransportParams.Flags & QUIC_TP_FLAG_TIMESTAMP_RECV_ENABLED);
             Connection->State.TimestampRecvNegotiated = // Peer wants to send, so we can recv
