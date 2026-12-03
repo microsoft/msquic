@@ -95,6 +95,12 @@ QuicTestMtuSettings()
             MsQuicCredentialConfig ClientCredConfig;
             MsQuicConfiguration ClientConfiguration(Registration, Alpn, Settings, ClientCredConfig);
             TEST_QUIC_SUCCEEDED(ClientConfiguration.GetInitStatus());
+            TEST_QUIC_SUCCEEDED(ClientConfiguration.GetSettings(Settings));
+            TEST_EQUAL(1228, Settings.MinimumMtu);
+            MsQuicSettings Maximum;
+            TEST_QUIC_SUCCEEDED(ClientConfiguration.SetSettings(Maximum.SetMaximumMtu(1)));
+            TEST_QUIC_SUCCEEDED(ClientConfiguration.GetSettings(Settings));
+            TEST_EQUAL(1248, Settings.MaximumMtu);
         }
 
         {
@@ -316,7 +322,8 @@ QuicTestMtuDiscovery(const MtuArgs& Params)
     MsQuicRegistration Registration(true);
     TEST_QUIC_SUCCEEDED(Registration.GetInitStatus());
 
-    const uint16_t MinimumMtu = RaiseMinimumMtu ? 1360 : 1248;
+    const uint16_t ConfiguredMinimumMtu = RaiseMinimumMtu ? 1360 : 1228;
+    const uint16_t MinimumMtu = RaiseMinimumMtu ? 1360 : (Family == 4 ? 1228 : 1248);
 #if defined(QUIC_API_ENABLE_PREVIEW_FEATURES)
     const uint16_t MaximumMtu = UseQTIP ? 1488 : 1500; // reserve 12B for TCP header
 #else
@@ -325,7 +332,7 @@ QuicTestMtuDiscovery(const MtuArgs& Params)
 
     MsQuicAlpn Alpn("MsQuicTest");
     MsQuicSettings Settings;
-    Settings.SetMinimumMtu(MinimumMtu).SetMaximumMtu(MaximumMtu).SetIdleTimeoutMs(30000).SetDisconnectTimeoutMs(30000);
+    Settings.SetMinimumMtu(ConfiguredMinimumMtu).SetMaximumMtu(MaximumMtu).SetIdleTimeoutMs(30000).SetDisconnectTimeoutMs(30000);
 
     MsQuicConfiguration ServerConfiguration(Registration, Alpn, Settings, ServerSelfSignedCredConfig);
     TEST_QUIC_SUCCEEDED(ServerConfiguration.GetInitStatus());
@@ -334,7 +341,14 @@ QuicTestMtuDiscovery(const MtuArgs& Params)
     MsQuicConfiguration ClientConfiguration(Registration, Alpn, Settings, ClientCredConfig);
     TEST_QUIC_SUCCEEDED(ClientConfiguration.GetInitStatus());
 
-    MsQuicAutoAcceptListener Listener(Registration, ServerConfiguration, MsQuicConnection::NoOpCallback);
+    CxPlatEvent PeerAddressChanged;
+    auto OnServerEvent = [](MsQuicConnection*, void* Context, QUIC_CONNECTION_EVENT* Event) -> QUIC_STATUS {
+        if (Event->Type == QUIC_CONNECTION_EVENT_PEER_ADDRESS_CHANGED) {
+            CxPlatEventSet(*static_cast<CXPLAT_EVENT*>(Context));
+        }
+        return QUIC_STATUS_SUCCESS;
+    };
+    MsQuicAutoAcceptListener Listener(Registration, ServerConfiguration, OnServerEvent, &PeerAddressChanged);
     TEST_QUIC_SUCCEEDED(Listener.GetInitStatus());
     QUIC_ADDRESS_FAMILY QuicAddrFamily = (Family == 4) ? QUIC_ADDRESS_FAMILY_INET : QUIC_ADDRESS_FAMILY_INET6;
     QuicAddr ServerLocalAddr(QuicAddrFamily);
@@ -352,6 +366,12 @@ QuicTestMtuDiscovery(const MtuArgs& Params)
     TEST_QUIC_SUCCEEDED(Connection.GetInitStatus());
     TEST_QUIC_SUCCEEDED(Connection.Start(ClientConfiguration, ServerLocalAddr.GetFamily(), QUIC_TEST_LOOPBACK_FOR_AF(ServerLocalAddr.GetFamily()), ServerLocalAddr.GetPort()));
 
+    const bool MinimumSizedTunnel = !RaiseMinimumMtu && DropClientProbePackets && DropServerProbePackets;
+    if (MinimumSizedTunnel) {
+        TEST_TRUE(ServerDropper.InitialReceived.WaitTimeout(TestWaitTimeout));
+        TEST_EQUAL(1200, ServerDropper.InitialUdpPayload);
+    }
+
     CxPlatSleep(1000); // TODO - Make this event based.
     TEST_NOT_EQUAL(nullptr, Listener.LastConnection);
 
@@ -362,4 +382,22 @@ QuicTestMtuDiscovery(const MtuArgs& Params)
     QUIC_STATISTICS_V2 ServerStats;
     TEST_QUIC_SUCCEEDED(Listener.LastConnection->GetStatistics(&ServerStats));
     TEST_EQUAL(ServerExpectedMtu, ServerStats.SendPathMtu);
+
+    if (MinimumSizedTunnel) {
+        QuicAddr LocalAddress;
+        TEST_QUIC_SUCCEEDED(Connection.GetLocalAddr(LocalAddress));
+        QUIC_ADDR NewAddress = LocalAddress.SockAddr;
+        QuicAddrIncrement(&NewAddress);
+        ReplaceAddressHelper Rebind(LocalAddress.SockAddr, NewAddress);
+        TEST_QUIC_SUCCEEDED(Connection.SetKeepAlivePadding(1000));
+        TEST_QUIC_SUCCEEDED(Connection.SetSettings(MsQuicSettings{}.SetKeepAlive(25)));
+        TEST_TRUE(PeerAddressChanged.WaitTimeout(TestWaitTimeout));
+
+        // The rebinding hook drops sends to the old address. Fill a server PING
+        // to the new path's MTU and observe its UDP payload at the receiver.
+        ServerDropper.FullServerDatagramReceived.Reset();
+        TEST_QUIC_SUCCEEDED(Listener.LastConnection->SetKeepAlivePadding(1200));
+        TEST_QUIC_SUCCEEDED(Listener.LastConnection->SetSettings(MsQuicSettings{}.SetKeepAlive(25)));
+        TEST_TRUE(ServerDropper.FullServerDatagramReceived.WaitTimeout(TestWaitTimeout));
+    }
 }

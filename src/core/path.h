@@ -313,6 +313,21 @@ QuicPathDecrementAllowance(
 }
 
 //
+// RFC 9000 section 14 requires room for a 1200-byte UDP payload on each path.
+//
+QUIC_INLINE
+void
+QuicPathSetInitialMtu(
+    _Inout_ QUIC_PATH* Path,
+    _In_ uint16_t ConfiguredMtu
+    )
+{
+    uint16_t FamilyMinimum = PacketSizeFromUdpPayloadSize(
+        QuicAddrGetFamily(&Path->Route.RemoteAddress), QUIC_MIN_INITIAL_PACKET_LENGTH);
+    Path->Mtu = CXPLAT_MAX(ConfiguredMtu, FamilyMinimum);
+}
+
+//
 // Calculates the maximum size datagram payload from the path's MTU.
 //
 QUIC_INLINE
