@@ -142,6 +142,7 @@ These parameters are accessed by calling [GetParam](./api/GetParam.md) or [SetPa
 | `QUIC_PARAM_GLOBAL_VERSION_NEGOTIATION_ENABLED`<br> (preview) | uint8_t (BOOLEAN) | Both | Globally enable the version negotiation extension for all client and server connections. |
 | `QUIC_PARAM_GLOBAL_STATELESS_RETRY_CONFIG`<br> 13    | [QUIC_STATELESS_RETRY_CONFIG](./api/QUIC_STATELESS_RETRY_CONFIG.md) | Set-Only | Configure the stateless retry token secret, key algorithm, and key rotation interval. The secret length *must* match the AEAD algorithm key length. |
 | `QUIC_PARAM_GLOBAL_XDP_MAP_CONFIG`<br> 14 (preview) | QUIC_XDP_MAP_CONFIG[] | Both | Configures XDP maps per interface. If using maps, this parameter must be set prior to opening any registration. See [MsQuic over XDP](./XDP.md#api-quic_param_global_xdp_map_config). |
+| `QUIC_PARAM_GLOBAL_TLS_ECH_CAPABLE`<br> 15 (preview) | BOOLEAN | Get-only | The active TLS provider can negotiate Encrypted ClientHello. |
 
 ## Registration Parameters
 
@@ -160,6 +161,9 @@ These parameters are accessed by calling [GetParam](./api/GetParam.md) or [SetPa
 | `QUIC_PARAM_CONFIGURATION_TICKET_KEYS`<br> 1                     | QUIC_TICKET_KEY_CONFIG[]               | Set-only  | Resumption ticket encryption keys. Server-side only.                                                              |
 | `QUIC_PARAM_CONFIGURATION_VERSION_SETTINGS`<br> 2                | QUIC_VERSIONS_SETTINGS                 | Both      | Change version settings for all connections on the configuration.                                                 |
 | `QUIC_PARAM_CONFIGURATION_SCHANNEL_CREDENTIAL_ATTRIBUTE_W`<br> 3 | QUIC_SCHANNEL_CREDENTIAL_ATTRIBUTE_W   | Set-only  | Calls `SetCredentialsAttributesW` with the supplied attribute and buffer on the credential handle. Schannel-only. Only valid once the credential has been loaded.  |
+| `QUIC_PARAM_CONFIGURATION_ECH_CONFIG_LIST`<br> 4 (preview) | uint8_t[] | Set-only | Binary ECHConfigList for a client. Set after loading credentials. |
+| `QUIC_PARAM_CONFIGURATION_ECH_KEYS`<br> 5 (preview) | uint8_t[] | Set-only | ECH PEM file contents for a server. Set after loading credentials. |
+| `QUIC_PARAM_CONFIGURATION_ECH_OUTER_ALPN`<br> 6 (preview) | uint8_t[] | Set-only | ClientHelloOuter ALPN list in TLS wire format. Each protocol is prefixed by its one-byte length. |
 | `QUIC_PARAM_CONFIGURATION_VERSION_NEG_ENABLED`<br> (preview)     | uint8_t (BOOLEAN)                      | Both      | Enables the version negotiation extension for all client connections on the configuration. |
 
 ## Listener Parameters
@@ -173,6 +177,7 @@ These parameters are accessed by calling [GetParam](./api/GetParam.md) or [SetPa
 | `QUIC_PARAM_LISTENER_CIBIR_ID`<br> 2      | uint8_t[]                 | Both      | Sets a [CIBIR](./CIBIR.md) (CID-Based Identification and Routing) well-known identifier. |
 | `QUIC_PARAM_DOS_MODE_EVENTS`<br> 2        | BOOLEAN                   | Both      | The Listener opted in for DoS Mode event.                 |
 | `QUIC_PARAM_LISTENER_PARTITION_INDEX`<br> (preview) | uint16_t           | Both      | The partition to use for listener callback events and incoming connections. |
+| `QUIC_PARAM_LISTENER_ECH_ENABLED`<br> 6 (preview) | BOOLEAN | Both | Allow this listener to route ECH offers. Defaults to FALSE. Set while stopped. |
 
 ## Connection Parameters
 
@@ -225,6 +230,7 @@ These parameters are accessed by calling [GetParam](./api/GetParam.md) or [SetPa
 |-------------------------------------------|---------------------------|-----------|---------------------------------------------------------------------------------------------------------------------------|
 | `QUIC_PARAM_TLS_HANDSHAKE_INFO`<br> 0     | QUIC_HANDSHAKE_INFO       | Get-only  | Called in the `QUIC_CONNECTION_EVENT_CONNECTED` event to get the cryptographic parameters negotiated in the handshake.    |
 | `QUIC_PARAM_TLS_NEGOTIATED_ALPN`<br> 1    | uint8_t[] (max 255 bytes) | Get-only  | Called in the `QUIC_CONNECTION_EVENT_CONNECTED` event to get the negotiated ALPN.                                         |
+| `QUIC_PARAM_TLS_ECH_INNER_SERVER_NAME`<br> 2 (preview) | char[] | Get-only | Accepted inner DNS name during CONNECTED, without a terminating NUL. |
 
 ## Schannel-only TLS Parameters
 

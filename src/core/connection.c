@@ -2582,7 +2582,7 @@ QuicConnSetConfiguration(
             DestCid->CID.Data,
             DestCid->CID.Length);
 
-    } else {
+    } else if (!Connection->Crypto.TlsState.PeerTPDeferred) {
         if (!QuicConnPostAcceptValidatePeerTransportParameters(Connection)) {
             QuicConnTransportError(Connection, QUIC_ERROR_CONNECTION_REFUSED);
             Status = QUIC_STATUS_INVALID_PARAMETER;
@@ -2785,20 +2785,27 @@ QuicConnProcessPeerVersionNegotiationTP(
         //
         // Attempt to upgrade the connection to a compatible version the server prefers.
         //
+        if (Connection->Crypto.TlsState.PeerTPDeferred) {
+            // The server's transport parameters already bind the current version.
+            // An authenticated inner ClientHello cannot change it retroactively.
+            CurrentVersionIndex = 0;
+        }
+        for (uint32_t ClientVersionIdx = 0; ClientVersionIdx < ClientVI.AvailableVersionsCount; ++ClientVersionIdx) {
+            if (ClientVI.AvailableVersions[ClientVersionIdx] == 0) {
+                QuicTraceLogConnError(
+                    VersionInfoOtherVersionZero,
+                    Connection,
+                    "Version Info.AvailableVersions contains a zero version! Index = %u",
+                    ClientVersionIdx);
+                QuicConnTransportError(Connection, QUIC_ERROR_TRANSPORT_PARAMETER_ERROR);
+                return QUIC_STATUS_PROTOCOL_ERROR;
+            }
+        }
         for (uint32_t ServerVersionIdx = 0; ServerVersionIdx < CurrentVersionIndex; ++ServerVersionIdx) {
             if (QuicIsVersionReserved(SupportedVersions[ServerVersionIdx])) {
                 continue;
             }
             for (uint32_t ClientVersionIdx = 0; ClientVersionIdx < ClientVI.AvailableVersionsCount; ++ClientVersionIdx) {
-                if (ClientVI.AvailableVersions[ClientVersionIdx] == 0) {
-                    QuicTraceLogConnError(
-                        VersionInfoOtherVersionZero,
-                        Connection,
-                        "Version Info.AvailableVersions contains a zero version! Index = %u",
-                        ClientVersionIdx);
-                    QuicConnTransportError(Connection, QUIC_ERROR_TRANSPORT_PARAMETER_ERROR);
-                    return QUIC_STATUS_PROTOCOL_ERROR;
-                }
                 if (!QuicIsVersionReserved(ClientVI.AvailableVersions[ClientVersionIdx]) &&
                     ClientVI.AvailableVersions[ClientVersionIdx] == SupportedVersions[ServerVersionIdx] &&
                     QuicVersionNegotiationExtAreVersionsCompatible(
@@ -3103,7 +3110,7 @@ QuicConnProcessPeerTransportParameters(
             goto Error;
         }
 
-        if (QuicConnIsClient(Connection) &&
+        if ((QuicConnIsClient(Connection) || Connection->Crypto.TlsState.PeerTPDeferred) &&
             !QuicConnPostAcceptValidatePeerTransportParameters(Connection)) {
             goto Error;
         }

@@ -223,6 +223,21 @@ Exit:
     return Status;
 }
 
+static
+void
+QuicCryptoReleaseAlpnList(
+    _Inout_ CXPLAT_TLS_PROCESS_STATE* State
+    )
+{
+    if (State->ClientAlpnList != NULL) {
+        if (State->ClientAlpnList != State->SmallAlpnBuffer) {
+            CXPLAT_FREE(State->ClientAlpnList, QUIC_POOL_ALPN);
+        }
+        State->ClientAlpnList = NULL;
+        State->ClientAlpnListLength = 0;
+    }
+}
+
 _IRQL_requires_max_(PASSIVE_LEVEL)
 void
 QuicCryptoUninitialize(
@@ -244,19 +259,14 @@ QuicCryptoUninitialize(
         Crypto->ResumptionTicket = NULL;
     }
     if (Crypto->TlsState.NegotiatedAlpn != NULL &&
-        QuicConnIsServer(QuicCryptoGetConnection(Crypto))) {
+        QuicConnIsServer(QuicCryptoGetConnection(Crypto)) &&
+        !Crypto->TlsState.PeerTPDeferred) {
         if (Crypto->TlsState.NegotiatedAlpn != Crypto->TlsState.SmallAlpnBuffer) {
             CXPLAT_FREE(Crypto->TlsState.NegotiatedAlpn, QUIC_POOL_ALPN);
         }
         Crypto->TlsState.NegotiatedAlpn = NULL;
     }
-    if (Crypto->TlsState.ClientAlpnList != NULL) {
-        if (Crypto->TlsState.ClientAlpnList != Crypto->TlsState.SmallAlpnBuffer) {
-            CXPLAT_FREE(Crypto->TlsState.ClientAlpnList, QUIC_POOL_ALPN);
-        }
-        Crypto->TlsState.ClientAlpnList = NULL;
-        Crypto->TlsState.ClientAlpnListLength = 0;
-    }
+    QuicCryptoReleaseAlpnList(&Crypto->TlsState);
     if (Crypto->Initialized) {
         QuicRecvBufferUninitialize(&Crypto->RecvBuffer);
         QuicRangeUninitialize(&Crypto->SparseAckRanges);
@@ -294,7 +304,7 @@ QuicCryptoInitializeTls(
     Crypto->TlsState.BufferTotalLength = 0;
 
     TlsConfig.IsServer = IsServer;
-    if (IsServer) {
+    if (IsServer && !Crypto->TlsState.PeerTPDeferred) {
         TlsConfig.AlpnBuffer = Crypto->TlsState.NegotiatedAlpn;
         TlsConfig.AlpnBufferLength = 1 + Crypto->TlsState.NegotiatedAlpn[0];
     } else {
@@ -1385,11 +1395,12 @@ QuicConnReceiveTP(
     _In_reads_(TPLength) const uint8_t* TPBuffer
     )
 {
-    CXPLAT_DBG_ASSERT(QuicConnIsClient(Connection));
+    BOOLEAN Client = QuicConnIsClient(Connection);
+    CXPLAT_DBG_ASSERT(Client || Connection->Crypto.TlsState.PeerTPDeferred);
 
     if (!QuicCryptoTlsDecodeTransportParameters(
             Connection,
-            TRUE,
+            Client,
             TPBuffer,
             TPLength,
             &Connection->PeerTransportParams)) {
@@ -1608,6 +1619,7 @@ QuicCryptoProcessTlsCompletion(
         CXPLAT_TEL_ASSERT(Crypto->TlsState.WriteKeys[QUIC_PACKET_KEY_1_RTT] != NULL);
 
         if (QuicConnIsServer(Connection)) {
+            QuicCryptoReleaseAlpnList(&Crypto->TlsState);
             //
             // Handshake is confirmed on the server side as soon as it completes.
             //
@@ -1937,13 +1949,13 @@ QuicCryptoProcessData(
             // SNI) to match the connection to a listener.
             //
             CXPLAT_DBG_ASSERT(BufferOffset == 0);
-            QUIC_NEW_CONNECTION_INFO Info = {0};
+            QUIC_CLIENT_HELLO Hello = {0};
             Status =
                 QuicCryptoTlsReadInitial(
                     Connection,
                     Buffer.Buffer,
                     Buffer.Length,
-                    &Info);
+                    &Hello);
             if (QUIC_FAILED(Status)) {
                 QuicConnTransportError(
                     Connection,
@@ -1956,30 +1968,47 @@ QuicCryptoProcessData(
                 goto Error;
             }
 
-            Status =
-                QuicConnProcessPeerTransportParameters(Connection, FALSE);
-            if (QUIC_FAILED(Status)) {
-                //
-                // Communicate error up the stack to perform Incompatible
-                // Version Negotiation.
-                //
-                goto Error;
+            QUIC_PATH* ActivePath = QuicPathGetActive(&Connection->Paths);
+            Hello.Info.LocalAddress = &ActivePath->Route.LocalAddress;
+            Hello.Info.RemoteAddress = &ActivePath->Route.RemoteAddress;
+            QUIC_LISTENER* Listener = NULL;
+            if (Hello.EchOffered) {
+                Listener = QuicBindingGetListener(ActivePath->Binding, Connection, &Hello.Info, TRUE);
+                Crypto->TlsState.PeerTPDeferred = Listener != NULL && Listener->EchEnabled;
+                if (Crypto->TlsState.PeerTPDeferred && Hello.EchInvalidType) {
+                    // A shared-mode server can receive only ClientHelloOuter on the wire (RFC 9849 section 7).
+                    QuicConnTransportError(Connection, QUIC_ERROR_CRYPTO_ERROR(QUIC_TLS_ALERT_CODE_ILLEGAL_PARAMETER));
+                    QuicListenerStartRelease(Listener, TRUE);
+                    Status = QUIC_STATUS_PROTOCOL_ERROR;
+                    goto Error;
+                }
+            }
+            if (!Crypto->TlsState.PeerTPDeferred) {
+                Status = QuicCryptoTlsApplyClientHello(Connection, &Hello);
+                if (QUIC_FAILED(Status)) {
+                    //
+                    // Communicate error up the stack to perform Incompatible
+                    // Version Negotiation.
+                    //
+                    if (Listener != NULL) {
+                        QuicListenerStartRelease(Listener, TRUE);
+                    }
+                    goto Error;
+                }
             }
 
             QuicRecvBufferDrain(&Crypto->RecvBuffer, 0);
             QuicCryptoValidate(Crypto);
 
-            Info.QuicVersion = Connection->Stats.QuicVersion;
-            QUIC_PATH* ActivePath = QuicPathGetActive(&Connection->Paths);
-            Info.LocalAddress = &ActivePath->Route.LocalAddress;
-            Info.RemoteAddress = &ActivePath->Route.RemoteAddress;
-            Info.CryptoBufferLength = Buffer.Length;
-            Info.CryptoBuffer = Buffer.Buffer;
+            Hello.Info.QuicVersion = Connection->Stats.QuicVersion;
+            Hello.Info.CryptoBufferLength = Buffer.Length;
+            Hello.Info.CryptoBuffer = Buffer.Buffer;
 
-            QuicBindingAcceptConnection(
-                ActivePath->Binding,
-                Connection,
-                &Info);
+            if (!Hello.EchOffered) {
+                Listener = QuicBindingGetListener(ActivePath->Binding, Connection, &Hello.Info, FALSE);
+            }
+            Crypto->TlsState.EchListener = Listener != NULL && Listener->EchEnabled;
+            QuicBindingAcceptConnection(Listener, Connection, &Hello.Info);
 
             if (Connection->TlsSecrets != NULL &&
                 !Connection->State.HandleClosed &&
@@ -3172,17 +3201,8 @@ QuicCryptoReNegotiateAlpn(
         AlpnListLength -= AlpnList[0] + 1;
         AlpnList += AlpnList[0] + 1;
     }
-    
-    //
-    // Checks against SmallAlpnBuffer before freeing.
-    //
-    if (Connection->Crypto.TlsState.ClientAlpnList != NULL) {
-        if (Connection->Crypto.TlsState.ClientAlpnList != Connection->Crypto.TlsState.SmallAlpnBuffer) {
-            CXPLAT_FREE(Connection->Crypto.TlsState.ClientAlpnList, QUIC_POOL_ALPN);
-        }
-        Connection->Crypto.TlsState.ClientAlpnList = NULL;
-        Connection->Crypto.TlsState.ClientAlpnListLength = 0;
-    }
+
+    QuicCryptoReleaseAlpnList(&Connection->Crypto.TlsState);
 
     if (NewNegotiatedAlpn == NULL) {
         QuicTraceEvent(
