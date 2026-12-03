@@ -397,6 +397,52 @@ static void TestEchHandshake(EchHandshake Mode)
     }
 }
 
+void QuicTestEncryptedClientHelloRejectionCertificate(const QUIC_CREDENTIAL_CONFIG& ServerCred)
+{
+    MsQuicRegistration Registration(true);
+    MsQuicAlpn Alpn("private");
+    MsQuicConfiguration Server(Registration, Alpn, ServerCred);
+    MsQuicCredentialConfig ClientCred(QUIC_CREDENTIAL_FLAG_CLIENT);
+    if (ServerCred.Type == QUIC_CREDENTIAL_TYPE_CERTIFICATE_FILE) {
+        ClientCred.Flags |= QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION |
+            QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE;
+        ClientCred.CaCertificateFile = ServerCred.CertificateFile->CertificateFile;
+    }
+    MsQuicConfiguration ClientConfig(Registration, Alpn, ClientCred);
+    TEST_TRUE(Server.IsValid());
+    TEST_TRUE(ClientConfig.IsValid());
+    MsQuicAutoAcceptListener Listener(Registration, Server, MsQuicConnection::NoOpCallback);
+    QuicAddr Address(QUIC_ADDRESS_FAMILY_INET);
+    QuicAddrSetToLoopback(&Address.SockAddr);
+    TEST_QUIC_SUCCEEDED(Listener.Start(Alpn, Address));
+    TEST_QUIC_SUCCEEDED(Listener.GetLocalAddr(Address));
+
+    uint8_t Config[sizeof(TestEchConfigList)];
+    memcpy(Config, TestEchConfigList, sizeof(Config));
+    uint32_t Size = sizeof(Config);
+    for (bool PublicNameMatches : {false, true}) {
+        if (PublicNameMatches) {
+            // Replace cover.test with localhost and shorten the name, ECHConfig and ECHConfigList vectors.
+            constexpr size_t NameOffset = sizeof(Config) - 2 - (sizeof("cover.test") - 1);
+            static_assert(sizeof("localhost") + 1 == sizeof("cover.test"));
+            memcpy(Config + NameOffset, "localhost", sizeof("localhost"));
+            --Config[NameOffset - 1];
+            --Config[5];
+            --Config[1];
+            --Size;
+        }
+        TEST_QUIC_SUCCEEDED(MsQuic->SetParam(ClientConfig, QUIC_PARAM_CONFIGURATION_ECH_CONFIG_LIST, Size, Config));
+        MsQuicConnection Client(Registration);
+        TEST_QUIC_SUCCEEDED(Client.SetRemoteAddr(Address));
+        TEST_QUIC_SUCCEEDED(Client.Start(ClientConfig, Address.GetFamily(),
+            PublicNameMatches ? "private.invalid" : "localhost", Address.GetPort()));
+        TEST_TRUE(Client.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
+        TEST_FALSE(Client.HandshakeComplete);
+        TEST_QUIC_STATUS(PublicNameMatches ? QUIC_STATUS_TLS_ALERT(121) : QUIC_STATUS_BAD_CERTIFICATE,
+            Client.TransportShutdownStatus);
+    }
+}
+
 static void TestEchResumption()
 {
     MsQuicRegistration Registration(true);
