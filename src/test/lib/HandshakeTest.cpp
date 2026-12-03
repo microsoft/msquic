@@ -248,7 +248,8 @@ void QuicTestValidateEncryptedClientHello()
 }
 
 enum class EchHandshake {
-    Accepted, CoverAlpn, WrongKey, NoKeys, NoOffer, ListenerAlpnMismatch, ConfigurationAlpnMismatch, UntrustedName, IpLiteral
+    Accepted, CoverAlpn, WrongKey, NoKeys, NoOffer, ListenerAlpnMismatch, ConfigurationAlpnMismatch, UntrustedName, IpLiteral,
+    DeferredCertificate, PortableCertificate, ClientCertificate
 };
 
 static void TestEchHandshake(EchHandshake Mode)
@@ -259,10 +260,25 @@ static void TestEchHandshake(EchHandshake Mode)
     MsQuicSettings Settings;
     Settings.SetReliableResetEnabled(true).SetOneWayDelayEnabled(true);
     MsQuicConfiguration Server(Registration,
-        Mode == EchHandshake::ConfigurationAlpnMismatch ? MsQuicAlpn("other") : Alpn, Settings, ServerSelfSignedCredConfig);
+        Mode == EchHandshake::ConfigurationAlpnMismatch ? MsQuicAlpn("other") : Alpn, Settings,
+        Mode == EchHandshake::ClientCertificate ? ServerSelfSignedCredConfigClientAuth : ServerSelfSignedCredConfig);
+    //
+    // The certificate modes accept an untrusted peer certificate whose failed
+    // verify result stays recorded in the TLS session: deferred to the client
+    // application, ignored after building the portable chain, or deferred to
+    // the server application for the client's certificate.
+    //
     MsQuicCredentialConfig ClientCred;
     if (Mode == EchHandshake::UntrustedName) {
         ClientCred.Flags = QUIC_CREDENTIAL_FLAG_CLIENT | QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION;
+    } else if (Mode == EchHandshake::DeferredCertificate) {
+        ClientCred.Flags = QUIC_CREDENTIAL_FLAG_CLIENT | QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION |
+            QUIC_CREDENTIAL_FLAG_DEFER_CERTIFICATE_VALIDATION | QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED;
+    } else if (Mode == EchHandshake::PortableCertificate) {
+        ClientCred.Flags |= QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED | QUIC_CREDENTIAL_FLAG_USE_PORTABLE_CERTIFICATES;
+    } else if (Mode == EchHandshake::ClientCertificate) {
+        ClientCred = ClientCertCredConfig;
+        ClientCred.Flags |= QUIC_CREDENTIAL_FLAG_CLIENT; // Not set for the OpenSSL test certificate files.
     }
     MsQuicConfiguration ClientConfig(Registration, Alpn, Settings, ClientCred);
     TEST_TRUE(Server.IsValid());
@@ -365,7 +381,11 @@ static void TestEchHandshake(EchHandshake Mode)
     TEST_QUIC_STATUS(QUIC_STATUS_INVALID_STATE, Client.GetParam(QUIC_PARAM_TLS_ECH_INNER_SERVER_NAME, &Size, nullptr));
     TEST_QUIC_SUCCEEDED(Client.Start(ClientConfig, Address.GetFamily(), Name, Address.GetPort()));
     TEST_TRUE(Client.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
-    if (Mode != EchHandshake::Accepted && Mode != EchHandshake::CoverAlpn && Mode != EchHandshake::NoOffer) {
+    const bool ExpectConnected =
+        Mode == EchHandshake::Accepted || Mode == EchHandshake::CoverAlpn || Mode == EchHandshake::NoOffer ||
+        Mode == EchHandshake::DeferredCertificate || Mode == EchHandshake::PortableCertificate ||
+        Mode == EchHandshake::ClientCertificate;
+    if (!ExpectConnected) {
         TEST_FALSE(Client.HandshakeComplete);
         if (Mode == EchHandshake::WrongKey || Mode == EchHandshake::NoKeys) {
             TEST_QUIC_STATUS(QUIC_STATUS_TLS_ALERT(121), Client.TransportShutdownStatus); // ech_required
@@ -568,7 +588,8 @@ void QuicTestConnectionEncryptedClientHello()
     const EchHandshake Cases[] = {
         EchHandshake::Accepted, EchHandshake::CoverAlpn, EchHandshake::WrongKey, EchHandshake::NoKeys,
         EchHandshake::NoOffer, EchHandshake::ListenerAlpnMismatch, EchHandshake::ConfigurationAlpnMismatch,
-        EchHandshake::UntrustedName, EchHandshake::IpLiteral
+        EchHandshake::UntrustedName, EchHandshake::IpLiteral, EchHandshake::DeferredCertificate,
+        EchHandshake::PortableCertificate, EchHandshake::ClientCertificate
     };
     for (auto Case : Cases) {
         TestEchHandshake(Case);

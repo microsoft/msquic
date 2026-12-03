@@ -2961,14 +2961,24 @@ CxPlatTlsProcessCryptoData(
                 char* Outer = NULL;
                 int EchStatus = SSL_ech_get1_status(TlsContext->Ssl, &Inner, &Outer);
                 OPENSSL_free(Outer);
-                if (EchStatus == SSL_ECH_STATUS_SUCCESS && Inner != NULL && Inner[0] != 0) {
+                //
+                // OpenSSL reports BAD_NAME instead of SUCCESS when ECH was
+                // accepted but the peer certificate's verify result is not
+                // X509_V_OK. The verify callback has already applied the
+                // configured certificate policy (validation disabled, or
+                // deferred to and accepted by the application), so that result
+                // says nothing about ECH itself.
+                //
+                const BOOLEAN EchAccepted =
+                    EchStatus == SSL_ECH_STATUS_SUCCESS || EchStatus == SSL_ECH_STATUS_BAD_NAME;
+                if (EchAccepted && Inner != NULL && Inner[0] != 0) {
                     TlsContext->EchInnerName = Inner;
                 } else {
                     OPENSSL_free(Inner);
                     // A shared-mode server may accept a GREASE/unknown outer hello normally.
                     if (!TlsContext->IsServer || (EchStatus != SSL_ECH_STATUS_GREASE &&
                         EchStatus != SSL_ECH_STATUS_GREASE_ECH && EchStatus != SSL_ECH_STATUS_NOT_TRIED &&
-                        EchStatus != SSL_ECH_STATUS_SUCCESS)) {
+                        !EchAccepted)) {
                         State->AlertCode = TlsContext->IsServer ? SSL_AD_INTERNAL_ERROR : SSL_AD_ECH_REQUIRED;
                         TlsContext->ResultFlags |= CXPLAT_TLS_RESULT_ERROR;
                         goto Exit;
