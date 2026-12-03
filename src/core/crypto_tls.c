@@ -30,6 +30,7 @@ typedef enum eTlsExtensions {
     TlsExt_ServerName               = 0x00,
     TlsExt_AppProtocolNegotiation   = 0x10,
     TlsExt_SessionTicket            = 0x23,
+    TlsExt_EncryptedClientHello     = 0xfe0d,
 } eTlsExtensions;
 
 typedef enum eSniNameType {
@@ -332,7 +333,7 @@ QuicCryptoTlsReadExtensions(
     _In_reads_(BufferLength)
         const uint8_t* Buffer,
     _In_ uint16_t BufferLength,
-    _Inout_ QUIC_NEW_CONNECTION_INFO* Info
+    _Inout_ QUIC_CLIENT_HELLO* Hello
     )
 {
     /*
@@ -350,7 +351,10 @@ QuicCryptoTlsReadExtensions(
 
     BOOLEAN FoundSNI = FALSE;
     BOOLEAN FoundALPN = FALSE;
-    BOOLEAN FoundTransportParameters = FALSE;
+    const uint16_t TpExtension =
+        Connection->Stats.QuicVersion == QUIC_VERSION_DRAFT_29 ?
+        TLS_EXTENSION_TYPE_QUIC_TRANSPORT_PARAMETERS_DRAFT :
+        TLS_EXTENSION_TYPE_QUIC_TRANSPORT_PARAMETERS;
     while (BufferLength) {
         //
         // Each extension will have atleast 4 bytes of data. 2 to label
@@ -389,7 +393,7 @@ QuicCryptoTlsReadExtensions(
             }
             QUIC_STATUS Status =
                 QuicCryptoTlsReadSniExtension(
-                    Connection, Buffer, ExtLen, Info);
+                    Connection, Buffer, ExtLen, &Hello->Info);
             if (QUIC_FAILED(Status)) {
                 return Status;
             }
@@ -406,66 +410,31 @@ QuicCryptoTlsReadExtensions(
             }
             QUIC_STATUS Status =
                 QuicCryptoTlsReadAlpnExtension(
-                    Connection, Buffer, ExtLen, Info);
+                    Connection, Buffer, ExtLen, &Hello->Info);
             if (QUIC_FAILED(Status)) {
                 return Status;
             }
             FoundALPN = TRUE;
 
-        } else if (Connection->Stats.QuicVersion != QUIC_VERSION_DRAFT_29) {
-            if (ExtType == TLS_EXTENSION_TYPE_QUIC_TRANSPORT_PARAMETERS) {
-                if (FoundTransportParameters) {
-                    QuicTraceEvent(
-                        ConnError,
-                        "[conn][%p] ERROR, %s.",
-                        Connection,
-                        "Duplicate QUIC TP extension present");
-                    return QUIC_STATUS_INVALID_PARAMETER;
-                }
-                if (!QuicCryptoTlsDecodeTransportParameters(
-                        Connection,
-                        FALSE,
-                        Buffer,
-                        ExtLen,
-                        &Connection->PeerTransportParams)) {
-                    return QUIC_STATUS_INVALID_PARAMETER;
-                }
-                FoundTransportParameters = TRUE;
-            }
+        } else if (ExtType == TlsExt_EncryptedClientHello) {
+            Hello->EchOffered = TRUE;
+            Hello->EchInvalidType = ExtLen != 0 && Buffer[0] != 0; // ECHClientHelloType.outer
 
-        } else {
-            if (ExtType == TLS_EXTENSION_TYPE_QUIC_TRANSPORT_PARAMETERS_DRAFT) {
-                if (FoundTransportParameters) {
-                    QuicTraceEvent(
-                        ConnError,
-                        "[conn][%p] ERROR, %s.",
-                        Connection,
-                        "Duplicate QUIC (draft) TP extension present");
-                    return QUIC_STATUS_INVALID_PARAMETER;
-                }
-                if (!QuicCryptoTlsDecodeTransportParameters(
-                        Connection,
-                        FALSE,
-                        Buffer,
-                        ExtLen,
-                        &Connection->PeerTransportParams)) {
-                    return QUIC_STATUS_INVALID_PARAMETER;
-                }
-                FoundTransportParameters = TRUE;
+        } else if (ExtType == TpExtension) {
+            if (Hello->TransportParameters != NULL) {
+                QuicTraceEvent(
+                    ConnError,
+                    "[conn][%p] ERROR, %s.",
+                    Connection,
+                    "Duplicate QUIC TP extension present");
+                return QUIC_STATUS_INVALID_PARAMETER;
             }
+            Hello->TransportParameters = Buffer;
+            Hello->TransportParametersLength = ExtLen;
         }
 
         BufferLength -= ExtLen;
         Buffer += ExtLen;
-    }
-
-    if (!FoundTransportParameters) {
-        QuicTraceEvent(
-            ConnError,
-            "[conn][%p] ERROR, %s.",
-            Connection,
-            "No QUIC TP extension present");
-        return QUIC_STATUS_INVALID_PARAMETER;
     }
 
     return QUIC_STATUS_SUCCESS;
@@ -478,7 +447,7 @@ QuicCryptoTlsReadClientHello(
     _In_reads_(BufferLength)
         const uint8_t* Buffer,
     _In_ uint32_t BufferLength,
-    _Inout_ QUIC_NEW_CONNECTION_INFO* Info
+    _Inout_ QUIC_CLIENT_HELLO* Hello
     )
 {
     /*
@@ -602,7 +571,7 @@ QuicCryptoTlsReadClientHello(
             Connection,
             Buffer + sizeof(uint16_t),
             Len,
-            Info);
+            Hello);
 }
 
 _IRQL_requires_max_(DISPATCH_LEVEL)
@@ -638,7 +607,7 @@ QuicCryptoTlsReadInitial(
     _In_reads_(BufferLength)
         const uint8_t* Buffer,
     _In_ uint32_t BufferLength,
-    _Inout_ QUIC_NEW_CONNECTION_INFO* Info
+    _Inout_ QUIC_CLIENT_HELLO* Hello
     )
 {
     do {
@@ -665,7 +634,7 @@ QuicCryptoTlsReadInitial(
                 Connection,
                 Buffer + TLS_MESSAGE_HEADER_LENGTH,
                 MessageLength,
-                Info);
+                Hello);
         if (QUIC_FAILED(Status)) {
             return Status;
         }
@@ -675,16 +644,7 @@ QuicCryptoTlsReadInitial(
 
     } while (BufferLength > 0);
 
-    if (Info->ClientAlpnList == NULL) {
-        QuicTraceEvent(
-            ConnError,
-            "[conn][%p] ERROR, %s.",
-            Connection,
-            "No ALPN list extension present");
-        return QUIC_STATUS_INVALID_PARAMETER;
-    }
-
-    if (Info->ServerName == NULL) {
+    if (Hello->Info.ServerName == NULL) {
         QuicTraceLogConnWarning(
             NoSniPresent,
             Connection,
@@ -692,6 +652,34 @@ QuicCryptoTlsReadInitial(
     }
 
     return QUIC_STATUS_SUCCESS;
+}
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+QUIC_STATUS
+QuicCryptoTlsApplyClientHello(
+    _In_ QUIC_CONNECTION* Connection,
+    _In_ const QUIC_CLIENT_HELLO* Hello
+    )
+{
+    if (Hello->Info.ClientAlpnList == NULL) {
+        QuicTraceEvent(
+            ConnError,
+            "[conn][%p] ERROR, %s.",
+            Connection,
+            "No ALPN list extension present");
+    } else if (Hello->TransportParameters == NULL) {
+        QuicTraceEvent(
+            ConnError,
+            "[conn][%p] ERROR, %s.",
+            Connection,
+            "No QUIC TP extension present");
+    } else if (QuicCryptoTlsDecodeTransportParameters(
+            Connection, FALSE, Hello->TransportParameters, Hello->TransportParametersLength,
+            &Connection->PeerTransportParams)) {
+        return QuicConnProcessPeerTransportParameters(Connection, FALSE);
+    }
+    QuicConnTransportError(Connection, QUIC_ERROR_CRYPTO_HANDSHAKE_FAILURE);
+    return QUIC_STATUS_INVALID_PARAMETER;
 }
 
 _IRQL_requires_max_(PASSIVE_LEVEL)

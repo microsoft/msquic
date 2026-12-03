@@ -498,6 +498,30 @@ TEST(ParameterValidation, ValidateConnection) {
 }
 
 #ifdef QUIC_API_ENABLE_PREVIEW_FEATURES
+TEST(ParameterValidation, EncryptedClientHello) {
+    TestLogger Logger("QuicTestValidateEncryptedClientHello");
+    if (TestingKernelMode) {
+        ASSERT_TRUE(InvokeKernelTest(FUNC(QuicTestValidateEncryptedClientHello)));
+    } else {
+        QuicTestValidateEncryptedClientHello();
+    }
+}
+
+TEST(Handshake, EncryptedClientHello) {
+    TestLogger Logger("QuicTestConnectionEncryptedClientHello");
+    if (TestingKernelMode) {
+        GTEST_SKIP() << "The kernel TLS provider does not support ECH.";
+    }
+    BOOLEAN Capable = FALSE;
+    uint32_t Size = sizeof(Capable);
+    ASSERT_EQ(QUIC_STATUS_SUCCESS,
+        MsQuic->GetParam(nullptr, QUIC_PARAM_GLOBAL_TLS_ECH_CAPABLE, &Size, &Capable));
+    if (!Capable) {
+        GTEST_SKIP() << "The selected TLS provider does not support ECH.";
+    }
+    QuicTestConnectionEncryptedClientHello();
+}
+
 TEST(Handshake, ConnectionExportKeyingMaterial) {
     TestLogger Logger("QuicTestConnectionExportKeyingMaterial");
     if (TestingKernelMode) {

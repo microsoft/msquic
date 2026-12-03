@@ -17,9 +17,9 @@ typedef struct QUIC_NEW_CONNECTION_INFO {
     uint8_t NegotiatedAlpnLength;
     _Field_size_bytes_(CryptoBufferLength)
     const uint8_t* CryptoBuffer;
-    _Field_size_bytes_(ClientAlpnListLength)
+    _Field_size_bytes_opt_(ClientAlpnListLength)
     const uint8_t* ClientAlpnList;
-    _Field_size_bytes_(NegotiatedAlpnLength)
+    _Field_size_bytes_opt_(NegotiatedAlpnLength)
     const uint8_t* NegotiatedAlpn;
     _Field_size_bytes_opt_(ServerNameLength)
     const char* ServerName;
@@ -80,6 +80,10 @@ This pointer indicates the server name (SNI) of the new incoming connection.
 > > support of internationalized domain names through the use of A-labels
 > > defined in [[RFC5890](https://www.rfc-editor.org/rfc/rfc5890)].  DNS hostnames are case-insensitive.  The
 > > algorithm to compare hostnames is described in [[RFC5890, Section 2.3.2.4](https://www.rfc-editor.org/rfc/rfc5890#section-2.3.2.4)].
+
+# Encrypted ClientHello
+
+For an ECH offer received on an opted-in listener, these values come from the public ClientHelloOuter. If the outer hello omits ALPN, `ClientAlpnList` is NULL and its length is zero. When the destination selects a unique ECH listener without a matching outer ALPN, `NegotiatedAlpn` is NULL and its length is zero. The server learns the effective ALPN and can query the accepted inner name during `QUIC_CONNECTION_EVENT_CONNECTED`. [Encrypted ClientHello](../PreviewFeatures.md#encrypted-clienthello)
 
 # See Also
 

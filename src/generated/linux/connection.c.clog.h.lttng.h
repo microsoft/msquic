@@ -132,10 +132,10 @@ TRACEPOINT_EVENT(CLOG_CONNECTION_C, ClientVersionInfoVersionMismatch,
 // Decoder Ring for VersionInfoOtherVersionZero
 // [conn][%p] Version Info.AvailableVersions contains a zero version! Index = %u
 // QuicTraceLogConnError(
-                        VersionInfoOtherVersionZero,
-                        Connection,
-                        "Version Info.AvailableVersions contains a zero version! Index = %u",
-                        ClientVersionIdx);
+                    VersionInfoOtherVersionZero,
+                    Connection,
+                    "Version Info.AvailableVersions contains a zero version! Index = %u",
+                    ClientVersionIdx);
 // arg1 = arg1 = Connection = arg1
 // arg3 = arg3 = ClientVersionIdx = arg3
 ----------------------------------------------------------*/

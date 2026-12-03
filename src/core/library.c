@@ -1746,6 +1746,19 @@ QuicLibraryGetGlobalParam(
         Status = QUIC_STATUS_SUCCESS;
         break;
 
+    case QUIC_PARAM_GLOBAL_TLS_ECH_CAPABLE:
+        if (*BufferLength < sizeof(BOOLEAN)) {
+            *BufferLength = sizeof(BOOLEAN);
+            Status = QUIC_STATUS_BUFFER_TOO_SMALL;
+        } else if (Buffer == NULL) {
+            Status = QUIC_STATUS_INVALID_PARAMETER;
+        } else {
+            *BufferLength = sizeof(BOOLEAN);
+            *(BOOLEAN*)Buffer = CxPlatTlsSupportsEch();
+            Status = QUIC_STATUS_SUCCESS;
+        }
+        break;
+
     case QUIC_PARAM_GLOBAL_DATAPATH_FEATURES: {
         if (*BufferLength < sizeof(uint32_t)) {
             *BufferLength = sizeof(uint32_t);
@@ -2166,7 +2179,8 @@ QuicLibraryGetParam(
     case QUIC_PARAM_PREFIX_TLS_SCHANNEL:
         if (Connection == NULL) {
             Status = QUIC_STATUS_INVALID_PARAMETER;
-        } else if (Connection->Crypto.TLS == NULL) {
+        } else if (Connection->Crypto.TLS == NULL ||
+            (Param == QUIC_PARAM_TLS_ECH_INNER_SERVER_NAME && !Connection->State.Connected)) {
             Status = QUIC_STATUS_INVALID_STATE;
         } else {
             Status = CxPlatTlsParamGet(Connection->Crypto.TLS, Param, BufferLength, Buffer);
