@@ -838,7 +838,7 @@ BbrCongestionControlOnDataAcknowledged(
     BbrCongestionControlUpdateAckAggregation(Cc, AckEvent);
 
     if (Bbr->BbrState == BBR_STATE_PROBE_BW) {
-        BOOLEAN ShouldAdvancePacingGainCycle = CxPlatTimeDiff64(AckEvent->TimeNow, Bbr->CycleStart) > Bbr->MinRtt;
+        BOOLEAN ShouldAdvancePacingGainCycle = CxPlatTimeDiff64(Bbr->CycleStart, AckEvent->TimeNow) > Bbr->MinRtt;
 
         if (Bbr->PacingGain > GAIN_UNIT && !AckEvent->HasLoss &&
             PrevInflightBytes < BbrCongestionControlGetTargetCwnd(Cc, Bbr->PacingGain)) {
