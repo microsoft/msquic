@@ -27,6 +27,10 @@ Abstract:
 #include "openssl/ssl.h"
 #include "openssl/x509.h"
 #include "openssl/x509v3.h"
+#if OPENSSL_VERSION_MAJOR >= 4 && !defined(OPENSSL_NO_ECH)
+#include <openssl/ech.h>
+#define CXPLAT_OPENSSL_ECH 1
+#endif
 #ifdef _WIN32
 #pragma warning(pop)
 #endif
@@ -48,6 +52,11 @@ typedef struct CXPLAT_SEC_CONFIG {
     // SSL context used for establishing TLS connections.
     //
     SSL_CTX *SSLCtx;
+#ifdef CXPLAT_OPENSSL_ECH
+    CXPLAT_RW_LOCK EchLock;
+    OSSL_ECHSTORE* EchStore;
+    QUIC_BUFFER EchOuterAlpn;
+#endif
 
     //
     // Pointer to the ticket key configuration for session resumption.
@@ -104,6 +113,10 @@ typedef struct CXPLAT_TLS {
     // Indicates if the peer's transport parameters have been received.
     //
     BOOLEAN PeerTPReceived : 1;
+#ifdef CXPLAT_OPENSSL_ECH
+    BOOLEAN EchConfigured : 1;
+    char* EchInnerName;
+#endif
 
     //
     // QUIC transport parameter extension type used in the session.
@@ -658,7 +671,7 @@ static int QuicTlsReceiveTransportParameters(SSL *S, const unsigned char *Params
 
     UNREFERENCED_PARAMETER(Arg);
 
-    if (ParamsLen == 0 || Params == NULL) {
+    if (ParamsLen == 0 || ParamsLen > UINT16_MAX || Params == NULL) {
         return 0;
     }
 
@@ -674,17 +687,13 @@ static int QuicTlsReceiveTransportParameters(SSL *S, const unsigned char *Params
     }
     memcpy(AData->PeerTp, Params, ParamsLen);
     AData->PeerTpLen = ParamsLen;
-    if (!TlsContext->IsServer && TlsContext->PeerTPReceived == FALSE) {
-        if (AData->PeerTp != NULL && AData->PeerTpLen != 0) {
-            TlsContext->PeerTPReceived = TRUE;
-            if (!TlsContext->SecConfig->Callbacks.ReceiveTP(
-                                TlsContext->Connection,
-                                (uint16_t)AData->PeerTpLen,
-                                AData->PeerTp)) {
-                TlsContext->ResultFlags |= CXPLAT_TLS_RESULT_ERROR;
-                return 0;
-            }
+    if (!TlsContext->IsServer || TlsContext->State->PeerTPDeferred) {
+        if (!TlsContext->SecConfig->Callbacks.ReceiveTP(
+                TlsContext->Connection, (uint16_t)ParamsLen, Params)) {
+            TlsContext->ResultFlags |= CXPLAT_TLS_RESULT_ERROR;
+            return 0;
         }
+        TlsContext->PeerTPReceived = TRUE;
     }
                
     return 1;
@@ -849,16 +858,33 @@ CxPlatTlsAlpnSelectCallback(
     _In_ void *Arg
     )
 {
-    UNREFERENCED_PARAMETER(In);
-    UNREFERENCED_PARAMETER(InLen);
     UNREFERENCED_PARAMETER(Arg);
 
     CXPLAT_TLS* TlsContext = SSL_get_app_data(Ssl);
 
-    // 
-    // QUIC already parsed and picked the ALPN to use and set it in the
-    // NegotiatedAlpn variable.
-    // 
+    if (TlsContext->State->PeerTPDeferred) {
+        // TLS passes the effective ClientHello. Prefer the configuration's order
+        // and restrict negotiation to the protocols registered by this listener.
+        const uint8_t* Alpn = TlsContext->AlpnBuffer;
+        uint16_t Remaining = TlsContext->AlpnBufferLength;
+        if (InLen > UINT16_MAX) {
+            return SSL_TLSEXT_ERR_ALERT_FATAL;
+        }
+        while (Remaining != 0) {
+            if (CxPlatTlsAlpnFindInList((uint16_t)InLen, In, Alpn[0], Alpn + 1) != NULL &&
+                CxPlatTlsAlpnFindInList(
+                    TlsContext->State->ClientAlpnListLength, TlsContext->State->ClientAlpnList,
+                    Alpn[0], Alpn + 1) != NULL) {
+                TlsContext->State->NegotiatedAlpn = Alpn;
+                break;
+            }
+            Remaining -= Alpn[0] + 1;
+            Alpn += Alpn[0] + 1;
+        }
+        if (Remaining == 0) {
+            return SSL_TLSEXT_ERR_ALERT_FATAL;
+        }
+    }
 
     CXPLAT_DBG_ASSERT(TlsContext->State->NegotiatedAlpn != NULL);
     *OutLen = TlsContext->State->NegotiatedAlpn[0];
@@ -930,6 +956,17 @@ CxPlatTlsCertificateVerifyCallback(
                 return FALSE;
             }
 
+            const char* ReferenceName = TlsContext->ServerName;
+#ifdef CXPLAT_OPENSSL_ECH
+            if (!TlsContext->IsServer && TlsContext->EchConfigured) {
+                // OpenSSL switches the verification identity to public_name on ECH rejection.
+                ReferenceName = X509_VERIFY_PARAM_get0_host(SSL_get0_param(Ssl), 0);
+                if (ReferenceName == NULL) {
+                    X509_STORE_CTX_set_error(X509Ctx, X509_V_ERR_HOSTNAME_MISMATCH);
+                    return FALSE;
+                }
+            }
+#endif
             int OpenSSLCertLength = i2d_X509(Cert, &OpenSSLCertBuffer);
             if (OpenSSLCertLength <= 0) {
                 QuicTraceEvent(
@@ -942,7 +979,7 @@ CxPlatTlsCertificateVerifyCallback(
                     CxPlatCertVerifyRawCertificate(
                         OpenSSLCertBuffer,
                         OpenSSLCertLength,
-                        TlsContext->ServerName,
+                        ReferenceName,
                         TlsContext->SecConfig->Flags,
                         IsDeferredValidationOrClientAuth?
                             (uint32_t*)&ValidationResult :
@@ -1128,7 +1165,7 @@ CxPlatTlsClientHelloCallback(
             &TransportParams,
             &TransportParamLen)) {
         TlsContext->ResultFlags |= CXPLAT_TLS_RESULT_ERROR;
-        *Alert = SSL_AD_INTERNAL_ERROR;
+        *Alert = SSL_AD_MISSING_EXTENSION;
         return SSL_CLIENT_HELLO_ERROR;
     }
 
@@ -1472,6 +1509,20 @@ CxPlatTlsGetProvider(
     return QUIC_TLS_PROVIDER_OPENSSL;
 }
 
+_IRQL_requires_max_(DISPATCH_LEVEL)
+BOOLEAN
+CxPlatTlsSupportsEch(void)
+{
+#ifdef CXPLAT_OPENSSL_ECH
+    // OpenSSL 4.0.4 and 4.1.1 fixed custom extensions across HelloRetryRequest
+    // (openssl/openssl#33231). QUIC always needs one for transport parameters.
+    unsigned long Version = OpenSSL_version_num();
+    return (Version >= 0x40000040L && Version < 0x40100000L) || Version >= 0x40100010L;
+#else
+    return FALSE;
+#endif
+}
+
 //
 // @brief Creates a QUIC-compatible TLS security configuration.
 //
@@ -1666,6 +1717,9 @@ CxPlatTlsSecConfigCreate(
     }
 
     CxPlatZeroMemory(SecurityConfig, sizeof(CXPLAT_SEC_CONFIG));
+#ifdef CXPLAT_OPENSSL_ECH
+    CxPlatRwLockInitialize(&SecurityConfig->EchLock);
+#endif
     SecurityConfig->Callbacks = *TlsCallbacks;
     SecurityConfig->Flags = CredConfigFlags;
     SecurityConfig->TlsFlags = TlsCredFlags;
@@ -2189,6 +2243,13 @@ CxPlatTlsSecConfigDelete(
         CXPLAT_SEC_CONFIG* SecurityConfig
     )
 {
+#ifdef CXPLAT_OPENSSL_ECH
+    OSSL_ECHSTORE_free(SecurityConfig->EchStore);
+    if (SecurityConfig->EchOuterAlpn.Buffer != NULL) {
+        CXPLAT_FREE(SecurityConfig->EchOuterAlpn.Buffer, QUIC_POOL_ALPN);
+    }
+    CxPlatRwLockUninitialize(&SecurityConfig->EchLock);
+#endif
     if (SecurityConfig->SSLCtx != NULL) {
         SSL_CTX_free(SecurityConfig->SSLCtx);
     }
@@ -2475,6 +2536,13 @@ CxPlatTlsInitialize(
     //
     SSL_set1_groups_list(TlsContext->Ssl, "secp256r1:x25519");
 
+    // OpenSSL registers the QUIC transport-parameters extension for the
+    // current endpoint role here. ECH reparses ClientHelloInner in that role.
+    if (Config->IsServer) {
+        SSL_set_accept_state(TlsContext->Ssl);
+    } else {
+        SSL_set_connect_state(TlsContext->Ssl);
+    }
     if (!SSL_set_quic_tls_cbs(TlsContext->Ssl, OpenSslQuicDispatch, NULL)) {
         QuicTraceEvent(
             TlsError,
@@ -2515,10 +2583,32 @@ CxPlatTlsInitialize(
 
     SSL_set_app_data(TlsContext->Ssl, TlsContext);
 
-    if (Config->IsServer) {
-        SSL_set_accept_state(TlsContext->Ssl);
-    } else {
-        SSL_set_connect_state(TlsContext->Ssl);
+#ifdef CXPLAT_OPENSSL_ECH
+    // Each SSL takes its own copy. A key rotation applies to subsequent handshakes.
+    if (!Config->IsServer || State->EchListener) {
+        CxPlatRwLockAcquireShared(&Config->SecConfig->EchLock);
+        if (Config->SecConfig->EchStore != NULL) {
+            TlsContext->EchConfigured = TRUE;
+            const QUIC_BUFFER* OuterAlpn = &Config->SecConfig->EchOuterAlpn;
+            if (SSL_set1_echstore(TlsContext->Ssl, Config->SecConfig->EchStore) != 1 ||
+                (OuterAlpn->Buffer != NULL && SSL_ech_set1_outer_alpn_protos(
+                    TlsContext->Ssl, OuterAlpn->Buffer, OuterAlpn->Length) != 1)) {
+                Status = QUIC_STATUS_TLS_ERROR;
+            }
+        }
+        CxPlatRwLockReleaseShared(&Config->SecConfig->EchLock);
+    }
+    if (QUIC_FAILED(Status)) {
+        goto Exit;
+    }
+    if (TlsContext->EchConfigured &&
+        (SSL_set_quic_tls_early_data_enabled(TlsContext->Ssl, 0) != 1 ||
+         (Config->IsServer && SSL_set_max_early_data(TlsContext->Ssl, 0) != 1))) {
+        Status = QUIC_STATUS_TLS_ERROR;
+        goto Exit;
+    }
+#endif
+    if (!Config->IsServer) {
         X509_VERIFY_PARAM* VerifyParam = SSL_get0_param(TlsContext->Ssl);
         X509_VERIFY_PARAM_set_hostflags(
             VerifyParam,
@@ -2537,6 +2627,14 @@ CxPlatTlsInitialize(
             goto Exit;
         }
 
+#ifdef CXPLAT_OPENSSL_ECH
+        if (TlsContext->EchConfigured) {
+            if (IsIpLiteral || SSL_ech_set1_server_names(TlsContext->Ssl, TlsContext->ServerName, NULL, 0) != 1) {
+                Status = QUIC_STATUS_INVALID_PARAMETER;
+                goto Exit;
+            }
+        } else
+#endif
         if (!IsIpLiteral &&
             SSL_set_tlsext_host_name(TlsContext->Ssl, TlsContext->ServerName) != 1) {
             QuicTraceEvent(
@@ -2595,7 +2693,11 @@ CxPlatTlsInitialize(
             }
         }
 
-        if (Config->IsServer || (Config->ResumptionTicketLength != 0)) {
+        if ((Config->IsServer || Config->ResumptionTicketLength != 0)
+#ifdef CXPLAT_OPENSSL_ECH
+            && !TlsContext->EchConfigured
+#endif
+            ) {
             SSL_set_quic_tls_early_data_enabled(TlsContext->Ssl, 1);
         }
     }
@@ -2663,6 +2765,9 @@ CxPlatTlsUninitialize(
             CXPLAT_FREE(TlsContext->ServerName, QUIC_POOL_TLS_SNI);
             TlsContext->ServerName = NULL;
         }
+#ifdef CXPLAT_OPENSSL_ECH
+        OPENSSL_free(TlsContext->EchInnerName);
+#endif
 
         if (TlsContext->Ssl != NULL) {
             SSL_free(TlsContext->Ssl);
@@ -2836,6 +2941,51 @@ CxPlatTlsProcessCryptoData(
 
         if (TlsContext->State->WriteKey == QUIC_PACKET_KEY_1_RTT
             && AData->SecretSet[QUIC_PACKET_KEY_1_RTT][DIR_READ].Secret != NULL) {
+            if ((!TlsContext->IsServer || State->PeerTPDeferred) && !TlsContext->PeerTPReceived) {
+                QuicTraceLogConnError(
+                    OpenSslMissingTransportParameters,
+                    TlsContext->Connection,
+                    "No transport parameters received");
+                State->AlertCode = SSL_AD_MISSING_EXTENSION;
+                TlsContext->ResultFlags |= CXPLAT_TLS_RESULT_ERROR;
+                goto Exit;
+            }
+            if (State->PeerTPDeferred && State->NegotiatedAlpn == NULL) {
+                State->AlertCode = SSL_AD_NO_APPLICATION_PROTOCOL;
+                TlsContext->ResultFlags |= CXPLAT_TLS_RESULT_ERROR;
+                goto Exit;
+            }
+#ifdef CXPLAT_OPENSSL_ECH
+            if (TlsContext->EchConfigured) {
+                char* Inner = NULL;
+                char* Outer = NULL;
+                int EchStatus = SSL_ech_get1_status(TlsContext->Ssl, &Inner, &Outer);
+                OPENSSL_free(Outer);
+                //
+                // OpenSSL reports BAD_NAME instead of SUCCESS when ECH was
+                // accepted but the peer certificate's verify result is not
+                // X509_V_OK. The verify callback has already applied the
+                // configured certificate policy (validation disabled, or
+                // deferred to and accepted by the application), so that result
+                // says nothing about ECH itself.
+                //
+                const BOOLEAN EchAccepted =
+                    EchStatus == SSL_ECH_STATUS_SUCCESS || EchStatus == SSL_ECH_STATUS_BAD_NAME;
+                if (EchAccepted && Inner != NULL && Inner[0] != 0) {
+                    TlsContext->EchInnerName = Inner;
+                } else {
+                    OPENSSL_free(Inner);
+                    // A shared-mode server may accept a GREASE/unknown outer hello normally.
+                    if (!TlsContext->IsServer || (EchStatus != SSL_ECH_STATUS_GREASE &&
+                        EchStatus != SSL_ECH_STATUS_GREASE_ECH && EchStatus != SSL_ECH_STATUS_NOT_TRIED &&
+                        !EchAccepted)) {
+                        State->AlertCode = TlsContext->IsServer ? SSL_AD_INTERNAL_ERROR : SSL_AD_ECH_REQUIRED;
+                        TlsContext->ResultFlags |= CXPLAT_TLS_RESULT_ERROR;
+                        goto Exit;
+                    }
+                }
+            }
+#endif
             QuicTraceLogConnInfo(
                 OpenSslHandshakeComplete,
                 TlsContext->Connection,
@@ -2898,21 +3048,6 @@ CxPlatTlsProcessCryptoData(
                         OpenSslNoMatchingAlpn,
                         TlsContext->Connection,
                         "Failed to find a matching ALPN");
-                    TlsContext->ResultFlags |= CXPLAT_TLS_RESULT_ERROR;
-                    goto Exit;
-                }
-
-                //
-                // By this point, OpenSSL should have called
-                // QuicTlsReceiveTransportParameters, which stores
-                // a non-NULL PeerTp and sets PeerTPReceived. Fail the handshake if the
-                // required transport parameters were not processed.
-                //
-                if (!TlsContext->PeerTPReceived) {
-                    QuicTraceLogConnError(
-                        OpenSslMissingTransportParameters,
-                        TlsContext->Connection,
-                        "No transport parameters received");
                     TlsContext->ResultFlags |= CXPLAT_TLS_RESULT_ERROR;
                     goto Exit;
                 }
@@ -3037,17 +3172,89 @@ CxPlatTlsProcessData(
 _IRQL_requires_max_(PASSIVE_LEVEL)
 QUIC_STATUS
 CxPlatSecConfigParamSet(
-    _In_ CXPLAT_SEC_CONFIG* TlsContext,
+    _In_ CXPLAT_SEC_CONFIG* SecConfig,
     _In_ uint32_t Param,
     _In_ uint32_t BufferLength,
     _In_reads_bytes_(BufferLength)
         const void* Buffer
     )
 {
-    UNREFERENCED_PARAMETER(TlsContext);
+#ifdef CXPLAT_OPENSSL_ECH
+    if (!CxPlatTlsSupportsEch()) {
+        return QUIC_STATUS_NOT_SUPPORTED;
+    }
+    if (Param == QUIC_PARAM_CONFIGURATION_ECH_OUTER_ALPN) {
+        if (!(SecConfig->Flags & QUIC_CREDENTIAL_FLAG_CLIENT) || Buffer == NULL ||
+            BufferLength == 0 || BufferLength > UINT16_MAX - sizeof(uint16_t)) {
+            return QUIC_STATUS_INVALID_PARAMETER;
+        }
+        const uint8_t* List = (const uint8_t*)Buffer;
+        for (uint32_t Offset = 0; Offset < BufferLength;) {
+            uint8_t Length = List[Offset++];
+            if (Length == 0 || Length > BufferLength - Offset) {
+                return QUIC_STATUS_INVALID_PARAMETER;
+            }
+            Offset += Length;
+        }
+        uint8_t* Copy = CXPLAT_ALLOC_NONPAGED(BufferLength, QUIC_POOL_ALPN);
+        if (Copy == NULL) {
+            return QUIC_STATUS_OUT_OF_MEMORY;
+        }
+        CxPlatCopyMemory(Copy, Buffer, BufferLength);
+        CxPlatRwLockAcquireExclusive(&SecConfig->EchLock);
+        uint8_t* Previous = SecConfig->EchOuterAlpn.Buffer;
+        SecConfig->EchOuterAlpn.Buffer = Copy;
+        SecConfig->EchOuterAlpn.Length = BufferLength;
+        CxPlatRwLockReleaseExclusive(&SecConfig->EchLock);
+        if (Previous != NULL) {
+            CXPLAT_FREE(Previous, QUIC_POOL_ALPN);
+        }
+        return QUIC_STATUS_SUCCESS;
+    }
+    if (Param == QUIC_PARAM_CONFIGURATION_ECH_CONFIG_LIST || Param == QUIC_PARAM_CONFIGURATION_ECH_KEYS) {
+        BOOLEAN Client = !!(SecConfig->Flags & QUIC_CREDENTIAL_FLAG_CLIENT);
+        if (Client != (Param == QUIC_PARAM_CONFIGURATION_ECH_CONFIG_LIST) ||
+            Buffer == NULL || BufferLength == 0 || BufferLength > INT_MAX) {
+            return QUIC_STATUS_INVALID_PARAMETER;
+        }
+        if (Client) {
+            const uint8_t* List = (const uint8_t*)Buffer;
+            if (BufferLength < 6 || (uint32_t)((List[0] << 8) | List[1]) != BufferLength - 2) {
+                return QUIC_STATUS_INVALID_PARAMETER;
+            }
+        }
+        QUIC_STATUS Status = QUIC_STATUS_OUT_OF_MEMORY;
+        OSSL_ECHSTORE* Store = OSSL_ECHSTORE_new(NULL, NULL);
+        BIO* Bio = BIO_new_mem_buf(Buffer, (int)BufferLength);
+        if (Store != NULL && Bio != NULL) {
+            int Count = 0;
+            if (Client) {
+                Status = OSSL_ECHSTORE_read_echconfiglist(Store, Bio) == 1 &&
+                    OSSL_ECHSTORE_num_entries(Store, &Count) == 1 && Count > 0 ?
+                    QUIC_STATUS_SUCCESS : QUIC_STATUS_INVALID_PARAMETER;
+            } else {
+                Status = OSSL_ECHSTORE_read_pem(Store, Bio, OSSL_ECH_FOR_RETRY) == 1 &&
+                    OSSL_ECHSTORE_num_keys(Store, &Count) == 1 && Count > 0 ?
+                    QUIC_STATUS_SUCCESS : QUIC_STATUS_INVALID_PARAMETER;
+            }
+            if (QUIC_SUCCEEDED(Status)) {
+                CxPlatRwLockAcquireExclusive(&SecConfig->EchLock);
+                OSSL_ECHSTORE* Previous = SecConfig->EchStore;
+                SecConfig->EchStore = Store;
+                CxPlatRwLockReleaseExclusive(&SecConfig->EchLock);
+                Store = Previous;
+            }
+        }
+        BIO_free(Bio);
+        OSSL_ECHSTORE_free(Store);
+        return Status;
+    }
+#else
+    UNREFERENCED_PARAMETER(SecConfig);
     UNREFERENCED_PARAMETER(Param);
     UNREFERENCED_PARAMETER(BufferLength);
     UNREFERENCED_PARAMETER(Buffer);
+#endif
     return QUIC_STATUS_NOT_SUPPORTED;
 }
 
@@ -3152,6 +3359,24 @@ CxPlatTlsParamGet(
 
     switch (Param) {
 
+#ifdef CXPLAT_OPENSSL_ECH
+        case QUIC_PARAM_TLS_ECH_INNER_SERVER_NAME: {
+            if (TlsContext->EchInnerName == NULL) {
+                return QUIC_STATUS_INVALID_STATE;
+            }
+            uint32_t Length = (uint32_t)strlen(TlsContext->EchInnerName);
+            if (*BufferLength < Length) {
+                *BufferLength = Length;
+                return QUIC_STATUS_BUFFER_TOO_SMALL;
+            }
+            if (Buffer == NULL) {
+                return QUIC_STATUS_INVALID_PARAMETER;
+            }
+            *BufferLength = Length;
+            CxPlatCopyMemory(Buffer, TlsContext->EchInnerName, Length);
+            return QUIC_STATUS_SUCCESS;
+        }
+#endif
         case QUIC_PARAM_TLS_HANDSHAKE_INFO: {
             if (*BufferLength < CXPLAT_STRUCT_SIZE_THRU_FIELD(QUIC_HANDSHAKE_INFO, CipherSuite)) {
                 *BufferLength = sizeof(QUIC_HANDSHAKE_INFO);

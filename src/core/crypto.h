@@ -299,6 +299,17 @@ QuicCryptoTlsGetCompleteTlsMessagesLength(
     );
 
 //
+// The transport parameters may be cover values until a listener opts into ECH.
+//
+typedef struct QUIC_CLIENT_HELLO {
+    QUIC_NEW_CONNECTION_INFO Info;
+    const uint8_t* TransportParameters;
+    uint16_t TransportParametersLength;
+    BOOLEAN EchOffered;
+    BOOLEAN EchInvalidType;
+} QUIC_CLIENT_HELLO;
+
+//
 // Reads, validates and decodes all information needed for preprocessing the
 // initial CRYPTO data from a client. Return QUIC_STATUS_PENDING if not all the
 // data necessary to decode is available.
@@ -310,7 +321,14 @@ QuicCryptoTlsReadInitial(
     _In_reads_(BufferLength)
         const uint8_t* Buffer,
     _In_ uint32_t BufferLength,
-    _Inout_ QUIC_NEW_CONNECTION_INFO* Info
+    _Inout_ QUIC_CLIENT_HELLO* Hello
+    );
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+QUIC_STATUS
+QuicCryptoTlsApplyClientHello(
+    _In_ QUIC_CONNECTION* Connection,
+    _In_ const QUIC_CLIENT_HELLO* Hello
     );
 
 //

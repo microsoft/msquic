@@ -179,6 +179,424 @@ void QuicTestConnectionExportKeyingMaterial()
         memcmp(ClientKm, ServerContext.Km, ExportKeyingMaterialServerContext::KmLength));
 #endif
 }
+
+// Public X25519 test key from RFC 7748 section 6.1 and an RFC 9849 configuration for cover.test.
+static constexpr uint8_t TestEchConfigList[] = {
+    0x00,0x3d,0xfe,0x0d,0x00,0x39,0x33,0x00,0x20,0x00,0x20,
+    0x85,0x20,0xf0,0x09,0x89,0x30,0xa7,0x54,0x74,0x8b,0x7d,0xdc,0xb4,0x3e,0xf7,0x5a,
+    0x0d,0xbf,0x3a,0x0d,0x26,0x38,0x1a,0xf4,0xeb,0xa4,0xa9,0x8e,0xaa,0x9b,0x4e,0x6a,
+    0x00,0x04,0x00,0x01,0x00,0x01,0x40,0x0a,'c','o','v','e','r','.','t','e','s','t',0x00,0x00
+};
+
+static const char TestEchKeys[] =
+    "-----BEGIN PRIVATE KEY-----\n"
+    "MC4CAQAwBQYDK2VuBCIEIHcHbQpzGKV9PBbBclGyZkXfTC+H68CZKrF3+6UduSwq\n"
+    "-----END PRIVATE KEY-----\n"
+    "-----BEGIN ECHCONFIG-----\n"
+    "AD3+DQA5MwAgACCFIPAJiTCnVHSLfdy0PvdaDb86DSY4GvTrpKmOqptOagAEAAEA\n"
+    "AUAKY292ZXIudGVzdAAA\n"
+    "-----END ECHCONFIG-----\n";
+
+static const uint8_t TestCoverAlpn[] = {5, 'c', 'o', 'v', 'e', 'r'};
+
+void QuicTestValidateEncryptedClientHello()
+{
+    BOOLEAN Capable = FALSE;
+    uint32_t Size = 0;
+    TEST_QUIC_STATUS(QUIC_STATUS_BUFFER_TOO_SMALL,
+        MsQuic->GetParam(nullptr, QUIC_PARAM_GLOBAL_TLS_ECH_CAPABLE, &Size, nullptr));
+    TEST_EQUAL(sizeof(Capable), Size);
+    TEST_QUIC_SUCCEEDED(MsQuic->GetParam(nullptr, QUIC_PARAM_GLOBAL_TLS_ECH_CAPABLE, &Size, &Capable));
+
+    MsQuicRegistration Registration(true);
+    TEST_TRUE(Registration.IsValid());
+    MsQuicAlpn Alpn("private");
+    MsQuicConfiguration Client(Registration, Alpn);
+    TEST_TRUE(Client.IsValid());
+    MsQuicConfiguration Server(Registration, Alpn, ServerSelfSignedCredConfig);
+    TEST_TRUE(Server.IsValid());
+    MsQuicAutoAcceptListener Listener(Registration, Server, MsQuicConnection::NoOpCallback);
+    TEST_QUIC_SUCCEEDED(Listener.GetInitStatus());
+    BOOLEAN Enabled = TRUE;
+    TEST_QUIC_SUCCEEDED(Listener.GetParam(QUIC_PARAM_LISTENER_ECH_ENABLED, &Size, &Enabled));
+    TEST_FALSE(Enabled);
+    Enabled = TRUE;
+    const QUIC_STATUS Support = Capable ? QUIC_STATUS_SUCCESS : QUIC_STATUS_NOT_SUPPORTED;
+    TEST_QUIC_STATUS(Support, Listener.SetParam(QUIC_PARAM_LISTENER_ECH_ENABLED, sizeof(Enabled), &Enabled));
+    Enabled = 2;
+    TEST_QUIC_STATUS(QUIC_STATUS_INVALID_PARAMETER,
+        Listener.SetParam(QUIC_PARAM_LISTENER_ECH_ENABLED, sizeof(Enabled), &Enabled));
+    TEST_QUIC_STATUS(QUIC_STATUS_INVALID_STATE, MsQuic->SetParam(
+        Client, QUIC_PARAM_CONFIGURATION_ECH_CONFIG_LIST, sizeof(TestEchConfigList), TestEchConfigList));
+    MsQuicCredentialConfig Credentials;
+    TEST_QUIC_SUCCEEDED(Client.LoadCredential(&Credentials));
+
+    TEST_QUIC_STATUS(Support, MsQuic->SetParam(
+        Client, QUIC_PARAM_CONFIGURATION_ECH_CONFIG_LIST, sizeof(TestEchConfigList), TestEchConfigList));
+    TEST_QUIC_STATUS(Support, MsQuic->SetParam(
+        Server, QUIC_PARAM_CONFIGURATION_ECH_KEYS, sizeof(TestEchKeys) - 1, TestEchKeys));
+    TEST_QUIC_STATUS(Support, MsQuic->SetParam(
+        Client, QUIC_PARAM_CONFIGURATION_ECH_OUTER_ALPN, sizeof(TestCoverAlpn), TestCoverAlpn));
+    if (Capable) {
+        TEST_QUIC_STATUS(QUIC_STATUS_INVALID_PARAMETER, MsQuic->SetParam(
+            Server, QUIC_PARAM_CONFIGURATION_ECH_CONFIG_LIST, sizeof(TestEchConfigList), TestEchConfigList));
+        TEST_QUIC_STATUS(QUIC_STATUS_INVALID_PARAMETER, MsQuic->SetParam(
+            Client, QUIC_PARAM_CONFIGURATION_ECH_KEYS, sizeof(TestEchKeys) - 1, TestEchKeys));
+        TEST_QUIC_STATUS(QUIC_STATUS_INVALID_PARAMETER, MsQuic->SetParam(
+            Server, QUIC_PARAM_CONFIGURATION_ECH_OUTER_ALPN, sizeof(TestCoverAlpn), TestCoverAlpn));
+    }
+}
+
+enum class EchHandshake {
+    Accepted, CoverAlpn, WrongKey, NoKeys, NoOffer, ListenerAlpnMismatch, ConfigurationAlpnMismatch, UntrustedName, IpLiteral,
+    DeferredCertificate, PortableCertificate, ClientCertificate
+};
+
+static void TestEchHandshake(EchHandshake Mode)
+{
+    MsQuicRegistration Registration(true);
+    TEST_TRUE(Registration.IsValid());
+    MsQuicAlpn Alpn("private");
+    MsQuicSettings Settings;
+    Settings.SetReliableResetEnabled(true).SetOneWayDelayEnabled(true);
+    MsQuicConfiguration Server(Registration,
+        Mode == EchHandshake::ConfigurationAlpnMismatch ? MsQuicAlpn("other") : Alpn, Settings,
+        Mode == EchHandshake::ClientCertificate ? ServerSelfSignedCredConfigClientAuth : ServerSelfSignedCredConfig);
+    //
+    // The certificate modes accept an untrusted peer certificate whose failed
+    // verify result stays recorded in the TLS session: deferred to the client
+    // application, ignored after building the portable chain, or deferred to
+    // the server application for the client's certificate.
+    //
+    MsQuicCredentialConfig ClientCred;
+    if (Mode == EchHandshake::UntrustedName) {
+        ClientCred.Flags = QUIC_CREDENTIAL_FLAG_CLIENT | QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION;
+    } else if (Mode == EchHandshake::DeferredCertificate) {
+        ClientCred.Flags = QUIC_CREDENTIAL_FLAG_CLIENT | QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION |
+            QUIC_CREDENTIAL_FLAG_DEFER_CERTIFICATE_VALIDATION | QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED;
+    } else if (Mode == EchHandshake::PortableCertificate) {
+        ClientCred.Flags |= QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED | QUIC_CREDENTIAL_FLAG_USE_PORTABLE_CERTIFICATES;
+    } else if (Mode == EchHandshake::ClientCertificate) {
+        ClientCred = ClientCertCredConfig;
+        ClientCred.Flags |= QUIC_CREDENTIAL_FLAG_CLIENT; // Not set for the OpenSSL test certificate files.
+    }
+    MsQuicConfiguration ClientConfig(Registration, Alpn, Settings, ClientCred);
+    TEST_TRUE(Server.IsValid());
+    TEST_TRUE(ClientConfig.IsValid());
+    if (Mode != EchHandshake::NoOffer) {
+        uint8_t Config[sizeof(TestEchConfigList)];
+        memcpy(Config, TestEchConfigList, sizeof(Config));
+        if (Mode == EchHandshake::WrongKey) {
+            Config[11] ^= 0x80;
+        }
+        TEST_QUIC_SUCCEEDED(MsQuic->SetParam(ClientConfig, QUIC_PARAM_CONFIGURATION_ECH_CONFIG_LIST, sizeof(Config), Config));
+    }
+    if (Mode != EchHandshake::NoKeys) {
+        TEST_QUIC_SUCCEEDED(MsQuic->SetParam(Server, QUIC_PARAM_CONFIGURATION_ECH_KEYS, sizeof(TestEchKeys) - 1, TestEchKeys));
+    }
+    if (Mode == EchHandshake::CoverAlpn || Mode == EchHandshake::ListenerAlpnMismatch) {
+        TEST_QUIC_SUCCEEDED(MsQuic->SetParam(ClientConfig, QUIC_PARAM_CONFIGURATION_ECH_OUTER_ALPN, sizeof(TestCoverAlpn), TestCoverAlpn));
+    }
+    if (Mode == EchHandshake::CoverAlpn) {
+        // Rotation validates each replacement before publishing it to new connections.
+        const uint8_t Invalid[] = { 0, 5, 0, 0, 0, 0 };
+        TEST_QUIC_STATUS(QUIC_STATUS_INVALID_PARAMETER, MsQuic->SetParam(
+            ClientConfig, QUIC_PARAM_CONFIGURATION_ECH_CONFIG_LIST, sizeof(Invalid), Invalid));
+        TEST_QUIC_STATUS(QUIC_STATUS_INVALID_PARAMETER, MsQuic->SetParam(
+            Server, QUIC_PARAM_CONFIGURATION_ECH_KEYS, sizeof(Invalid), Invalid));
+        TEST_QUIC_STATUS(QUIC_STATUS_INVALID_PARAMETER, MsQuic->SetParam(
+            ClientConfig, QUIC_PARAM_CONFIGURATION_ECH_OUTER_ALPN, sizeof(Invalid), Invalid));
+    }
+
+    struct ServerContext {
+        MsQuicConfiguration* Config;
+        bool CoverName;
+        bool CoverAlpn;
+        bool PrivateAlpn;
+        unsigned ReliableResetEvents;
+        unsigned OneWayDelayEvents;
+        bool ReliableResetNegotiated;
+        bool BothDelayDirectionsNegotiated;
+        QUIC_STATUS NameStatus;
+        char InnerName[32];
+        uint32_t NameLength;
+        CxPlatEvent Connected;
+        UniquePtr<MsQuicConnection> Peer;
+
+        static QUIC_STATUS QUIC_API OnConnection(MsQuicConnection* Conn, void* Context, QUIC_CONNECTION_EVENT* Event) {
+            auto* Self = static_cast<ServerContext*>(Context);
+            if (Event->Type == QUIC_CONNECTION_EVENT_CONNECTED) {
+                Self->NameLength = sizeof(Self->InnerName);
+                Self->NameStatus = Conn->GetParam(QUIC_PARAM_TLS_ECH_INNER_SERVER_NAME, &Self->NameLength, Self->InnerName);
+                Self->PrivateAlpn = Event->CONNECTED.NegotiatedAlpnLength == sizeof("private") - 1 &&
+                    memcmp(Event->CONNECTED.NegotiatedAlpn, "private", sizeof("private") - 1) == 0;
+                Self->Connected.Set();
+            } else if (Event->Type == QUIC_CONNECTION_EVENT_RELIABLE_RESET_NEGOTIATED) {
+                ++Self->ReliableResetEvents;
+                Self->ReliableResetNegotiated = Event->RELIABLE_RESET_NEGOTIATED.IsNegotiated;
+            } else if (Event->Type == QUIC_CONNECTION_EVENT_ONE_WAY_DELAY_NEGOTIATED) {
+                ++Self->OneWayDelayEvents;
+                Self->BothDelayDirectionsNegotiated = Event->ONE_WAY_DELAY_NEGOTIATED.SendNegotiated &&
+                    Event->ONE_WAY_DELAY_NEGOTIATED.ReceiveNegotiated;
+            }
+            return QUIC_STATUS_SUCCESS;
+        }
+
+        static QUIC_STATUS QUIC_API OnListener(MsQuicListener*, void* Context, QUIC_LISTENER_EVENT* Event) {
+            if (Event->Type != QUIC_LISTENER_EVENT_NEW_CONNECTION) {
+                return QUIC_STATUS_SUCCESS;
+            }
+            auto* Self = static_cast<ServerContext*>(Context);
+            const auto* Info = Event->NEW_CONNECTION.Info;
+            Self->CoverName = Info->ServerNameLength == sizeof("cover.test") - 1 &&
+                memcmp(Info->ServerName, "cover.test", sizeof("cover.test") - 1) == 0;
+            Self->CoverAlpn = Info->ClientAlpnListLength == sizeof(TestCoverAlpn) &&
+                memcmp(Info->ClientAlpnList, TestCoverAlpn, sizeof(TestCoverAlpn)) == 0;
+            Self->Peer.reset(new(std::nothrow) MsQuicConnection(
+                Event->NEW_CONNECTION.Connection, CleanUpManual, OnConnection, Self));
+            if (!Self->Peer) {
+                return QUIC_STATUS_OUT_OF_MEMORY;
+            }
+            QUIC_STATUS Status = Self->Peer->SetConfiguration(*Self->Config);
+            if (QUIC_FAILED(Status)) {
+                Self->Peer->Handle = nullptr; // The listener retains ownership on rejection.
+                Self->Peer.reset(nullptr);
+            }
+            return Status;
+        }
+    } Result = {};
+    Result.Config = &Server;
+    MsQuicListener Listener(Registration, CleanUpManual, ServerContext::OnListener, &Result);
+    BOOLEAN Enabled = TRUE;
+    TEST_QUIC_SUCCEEDED(Listener.SetParam(QUIC_PARAM_LISTENER_ECH_ENABLED, sizeof(Enabled), &Enabled));
+    QuicAddr Address(QUIC_ADDRESS_FAMILY_INET);
+    QuicAddrSetToLoopback(&Address.SockAddr);
+    TEST_QUIC_SUCCEEDED(Listener.Start(Mode == EchHandshake::ListenerAlpnMismatch ? MsQuicAlpn("cover") : Alpn, Address));
+    TEST_QUIC_SUCCEEDED(Listener.GetLocalAddr(Address));
+    MsQuicConnection Client(Registration);
+    TEST_QUIC_SUCCEEDED(Client.SetRemoteAddr(Address));
+    const char* Name = Mode == EchHandshake::UntrustedName ? "wrong.invalid" :
+        Mode == EchHandshake::IpLiteral ? "127.0.0.1" : "localhost";
+    uint32_t Size = 0;
+    TEST_QUIC_STATUS(QUIC_STATUS_INVALID_STATE, Client.GetParam(QUIC_PARAM_TLS_ECH_INNER_SERVER_NAME, &Size, nullptr));
+    TEST_QUIC_SUCCEEDED(Client.Start(ClientConfig, Address.GetFamily(), Name, Address.GetPort()));
+    TEST_TRUE(Client.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
+    const bool ExpectConnected =
+        Mode == EchHandshake::Accepted || Mode == EchHandshake::CoverAlpn || Mode == EchHandshake::NoOffer ||
+        Mode == EchHandshake::DeferredCertificate || Mode == EchHandshake::PortableCertificate ||
+        Mode == EchHandshake::ClientCertificate;
+    if (!ExpectConnected) {
+        TEST_FALSE(Client.HandshakeComplete);
+        if (Mode == EchHandshake::WrongKey || Mode == EchHandshake::NoKeys) {
+            TEST_QUIC_STATUS(QUIC_STATUS_TLS_ALERT(121), Client.TransportShutdownStatus); // ech_required
+        } else if (Mode == EchHandshake::ListenerAlpnMismatch || Mode == EchHandshake::ConfigurationAlpnMismatch) {
+            TEST_QUIC_STATUS(QUIC_STATUS_ALPN_NEG_FAILURE, Client.TransportShutdownStatus);
+        }
+        return;
+    }
+    TEST_TRUE(Client.HandshakeComplete);
+    TEST_TRUE(Result.Connected.WaitTimeout(TestWaitTimeout));
+    TEST_TRUE(Result.PrivateAlpn);
+    TEST_EQUAL(1u, Result.ReliableResetEvents);
+    TEST_EQUAL(1u, Result.OneWayDelayEvents);
+    TEST_TRUE(Result.ReliableResetNegotiated);
+    TEST_TRUE(Result.BothDelayDirectionsNegotiated);
+    TEST_EQUAL((Mode == EchHandshake::CoverAlpn), Result.CoverAlpn);
+    TEST_EQUAL((Mode != EchHandshake::NoOffer), Result.CoverName);
+    if (Mode == EchHandshake::NoOffer) {
+        TEST_QUIC_STATUS(QUIC_STATUS_INVALID_STATE, Result.NameStatus);
+    } else {
+        TEST_QUIC_SUCCEEDED(Result.NameStatus);
+        TEST_EQUAL(strlen(Name), Result.NameLength);
+        TEST_EQUAL(0, memcmp(Name, Result.InnerName, Result.NameLength));
+        TEST_QUIC_STATUS(QUIC_STATUS_BUFFER_TOO_SMALL, Client.GetParam(QUIC_PARAM_TLS_ECH_INNER_SERVER_NAME, &Size, nullptr));
+        TEST_EQUAL(strlen(Name), Size);
+        char InnerName[32];
+        TEST_QUIC_SUCCEEDED(Client.GetParam(QUIC_PARAM_TLS_ECH_INNER_SERVER_NAME, &Size, InnerName));
+        TEST_EQUAL(0, memcmp(Name, InnerName, Size));
+    }
+}
+
+void QuicTestEncryptedClientHelloRejectionCertificate(const QUIC_CREDENTIAL_CONFIG& ServerCred)
+{
+    MsQuicRegistration Registration(true);
+    MsQuicAlpn Alpn("private");
+    MsQuicConfiguration Server(Registration, Alpn, ServerCred);
+    MsQuicCredentialConfig ClientCred(QUIC_CREDENTIAL_FLAG_CLIENT);
+    if (ServerCred.Type == QUIC_CREDENTIAL_TYPE_CERTIFICATE_FILE) {
+        ClientCred.Flags |= QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION |
+            QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE;
+        ClientCred.CaCertificateFile = ServerCred.CertificateFile->CertificateFile;
+    }
+    MsQuicConfiguration ClientConfig(Registration, Alpn, ClientCred);
+    TEST_TRUE(Server.IsValid());
+    TEST_TRUE(ClientConfig.IsValid());
+    MsQuicAutoAcceptListener Listener(Registration, Server, MsQuicConnection::NoOpCallback);
+    QuicAddr Address(QUIC_ADDRESS_FAMILY_INET);
+    QuicAddrSetToLoopback(&Address.SockAddr);
+    TEST_QUIC_SUCCEEDED(Listener.Start(Alpn, Address));
+    TEST_QUIC_SUCCEEDED(Listener.GetLocalAddr(Address));
+
+    uint8_t Config[sizeof(TestEchConfigList)];
+    memcpy(Config, TestEchConfigList, sizeof(Config));
+    uint32_t Size = sizeof(Config);
+    for (bool PublicNameMatches : {false, true}) {
+        if (PublicNameMatches) {
+            // Replace cover.test with localhost and shorten the name, ECHConfig and ECHConfigList vectors.
+            constexpr size_t NameOffset = sizeof(Config) - 2 - (sizeof("cover.test") - 1);
+            static_assert(sizeof("localhost") + 1 == sizeof("cover.test"));
+            memcpy(Config + NameOffset, "localhost", sizeof("localhost"));
+            --Config[NameOffset - 1];
+            --Config[5];
+            --Config[1];
+            --Size;
+        }
+        TEST_QUIC_SUCCEEDED(MsQuic->SetParam(ClientConfig, QUIC_PARAM_CONFIGURATION_ECH_CONFIG_LIST, Size, Config));
+        MsQuicConnection Client(Registration);
+        TEST_QUIC_SUCCEEDED(Client.SetRemoteAddr(Address));
+        TEST_QUIC_SUCCEEDED(Client.Start(ClientConfig, Address.GetFamily(),
+            PublicNameMatches ? "private.invalid" : "localhost", Address.GetPort()));
+        TEST_TRUE(Client.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
+        TEST_FALSE(Client.HandshakeComplete);
+        TEST_QUIC_STATUS(PublicNameMatches ? QUIC_STATUS_TLS_ALERT(121) : QUIC_STATUS_BAD_CERTIFICATE,
+            Client.TransportShutdownStatus);
+    }
+}
+
+static void TestEchResumption()
+{
+    MsQuicRegistration Registration(true);
+    MsQuicAlpn Alpn("private");
+    MsQuicSettings Settings;
+    Settings.SetServerResumptionLevel(QUIC_SERVER_RESUME_AND_ZERORTT);
+    MsQuicConfiguration Server(Registration, Alpn, Settings, ServerSelfSignedCredConfig);
+    MsQuicConfiguration Client(Registration, Alpn, MsQuicCredentialConfig());
+    TEST_TRUE(Server.IsValid());
+    TEST_TRUE(Client.IsValid());
+    TEST_QUIC_SUCCEEDED(MsQuic->SetParam(Server, QUIC_PARAM_CONFIGURATION_ECH_KEYS, sizeof(TestEchKeys) - 1, TestEchKeys));
+    TEST_QUIC_SUCCEEDED(MsQuic->SetParam(Client, QUIC_PARAM_CONFIGURATION_ECH_CONFIG_LIST, sizeof(TestEchConfigList), TestEchConfigList));
+    MsQuicAutoAcceptListener Listener(Registration, Server, MsQuicConnection::SendResumptionCallback);
+    BOOLEAN Enabled = TRUE;
+    TEST_QUIC_SUCCEEDED(Listener.SetParam(QUIC_PARAM_LISTENER_ECH_ENABLED, sizeof(Enabled), &Enabled));
+    QuicAddr Address(QUIC_ADDRESS_FAMILY_INET);
+    QuicAddrSetToLoopback(&Address.SockAddr);
+    TEST_QUIC_SUCCEEDED(Listener.Start(Alpn, Address));
+    TEST_QUIC_SUCCEEDED(Listener.GetLocalAddr(Address));
+
+    MsQuicConnection First(Registration);
+    TEST_QUIC_SUCCEEDED(First.SetRemoteAddr(Address));
+    TEST_QUIC_SUCCEEDED(First.Start(Client, Address.GetFamily(), "localhost", Address.GetPort()));
+    TEST_TRUE(First.ResumptionTicketReceivedEvent.WaitTimeout(TestWaitTimeout));
+    QUIC_TLS_SECRETS Secrets = {};
+    MsQuicConnection Second(Registration);
+    TEST_QUIC_SUCCEEDED(Second.SetParam(QUIC_PARAM_CONN_TLS_SECRETS, sizeof(Secrets), &Secrets));
+    TEST_QUIC_SUCCEEDED(Second.SetRemoteAddr(Address));
+    TEST_QUIC_SUCCEEDED(Second.SetResumptionTicket(First.ResumptionTicket, First.ResumptionTicketLength));
+    TEST_QUIC_SUCCEEDED(Second.Start(Client, Address.GetFamily(), "localhost", Address.GetPort()));
+    TEST_TRUE(Second.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
+    TEST_TRUE(Second.HandshakeComplete);
+    TEST_TRUE(Second.HandshakeResumed);
+    TEST_TRUE(Secrets.IsSet.ClientTrafficSecret0);
+    TEST_FALSE(Secrets.IsSet.ClientEarlyTrafficSecret);
+}
+
+static void TestEchListenerRouting()
+{
+    struct Observation {
+        CxPlatEvent Indicated;
+        uint32_t QuicVersion;
+        bool CoverMatched;
+    };
+    auto Callback = [](MsQuicListener*, void* Context, QUIC_LISTENER_EVENT* Event) -> QUIC_STATUS {
+        if (Event->Type == QUIC_LISTENER_EVENT_NEW_CONNECTION) {
+            auto* Result = static_cast<Observation*>(Context);
+            Result->QuicVersion = Event->NEW_CONNECTION.Info->QuicVersion;
+            Result->CoverMatched = Event->NEW_CONNECTION.Info->NegotiatedAlpnLength != 0;
+            Result->Indicated.Set();
+            return QUIC_STATUS_CONNECTION_REFUSED;
+        }
+        return QUIC_STATUS_SUCCESS;
+    };
+    struct Route {
+        const char* FirstAlpn;
+        BOOLEAN FirstEch;
+        const char* SecondAlpn;
+        BOOLEAN SecondEch;
+        uint8_t ExpectedListener;
+        bool CoverMatched;
+        uint32_t ExpectedVersion;
+    };
+    const Route Cases[] = {
+        {"cover", FALSE, nullptr, FALSE, 1, true, QUIC_VERSION_2},
+        {"other", FALSE, nullptr, FALSE, 0, false, 0},
+        {"cover", FALSE, "private", TRUE, 1, true, QUIC_VERSION_2},
+        {"other", FALSE, "cover", TRUE, 2, true, QUIC_VERSION_1},
+        {"other", FALSE, "private", TRUE, 2, false, QUIC_VERSION_1},
+        {"first", TRUE, "second", TRUE, 0, false, 0}
+    };
+
+    MsQuicRegistration Registration(true);
+    TEST_TRUE(Registration.IsValid());
+    MsQuicConfiguration ClientConfig(Registration, MsQuicAlpn("cover"), MsQuicCredentialConfig());
+    TEST_TRUE(ClientConfig.IsValid());
+    BOOLEAN Enabled = TRUE;
+    ClearGlobalVersionListScope ClearVersions;
+    TEST_QUIC_SUCCEEDED(MsQuic->SetParam(
+        nullptr, QUIC_PARAM_GLOBAL_VERSION_NEGOTIATION_ENABLED, sizeof(Enabled), &Enabled));
+    const uint32_t Versions[] = {QUIC_VERSION_1_H, QUIC_VERSION_2_H};
+    TEST_QUIC_SUCCEEDED(ClientConfig.SetVersionSettings(MsQuicVersionSettings(Versions, ARRAYSIZE(Versions))));
+    TEST_QUIC_SUCCEEDED(ClientConfig.SetVersionNegotiationExtEnabled());
+    TEST_QUIC_SUCCEEDED(MsQuic->SetParam(
+        ClientConfig, QUIC_PARAM_CONFIGURATION_ECH_CONFIG_LIST, sizeof(TestEchConfigList), TestEchConfigList));
+
+    for (const Route& Case : Cases) {
+        Observation First = {}, Second = {};
+        MsQuicListener FirstListener(Registration, CleanUpManual, Callback, &First);
+        MsQuicListener SecondListener(Registration, CleanUpManual, Callback, &Second);
+        BOOLEAN Value = TRUE;
+        uint32_t Size = sizeof(Value);
+        TEST_QUIC_SUCCEEDED(FirstListener.GetParam(QUIC_PARAM_LISTENER_ECH_ENABLED, &Size, &Value));
+        TEST_FALSE(Value);
+        TEST_QUIC_SUCCEEDED(FirstListener.SetParam(QUIC_PARAM_LISTENER_ECH_ENABLED, sizeof(BOOLEAN), &Case.FirstEch));
+        QuicAddr Address(QUIC_ADDRESS_FAMILY_INET);
+        QuicAddrSetToLoopback(&Address.SockAddr);
+        TEST_QUIC_SUCCEEDED(FirstListener.Start(MsQuicAlpn(Case.FirstAlpn), Address));
+        TEST_QUIC_STATUS(QUIC_STATUS_INVALID_STATE, FirstListener.SetParam(
+            QUIC_PARAM_LISTENER_ECH_ENABLED, sizeof(Enabled), &Enabled));
+        TEST_QUIC_SUCCEEDED(FirstListener.GetLocalAddr(Address));
+        if (Case.SecondAlpn != nullptr) {
+            TEST_QUIC_SUCCEEDED(SecondListener.SetParam(QUIC_PARAM_LISTENER_ECH_ENABLED, sizeof(BOOLEAN), &Case.SecondEch));
+            TEST_QUIC_SUCCEEDED(SecondListener.Start(MsQuicAlpn(Case.SecondAlpn), Address));
+        }
+        MsQuicConnection Client(Registration);
+        TEST_QUIC_SUCCEEDED(Client.SetRemoteAddr(Address));
+        TEST_QUIC_SUCCEEDED(Client.Start(ClientConfig, Address.GetFamily(), "localhost", Address.GetPort()));
+        TEST_TRUE(Client.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
+        TEST_FALSE(Client.HandshakeComplete);
+        TEST_EQUAL((Case.ExpectedListener == 1), First.Indicated.WaitTimeout(0));
+        TEST_EQUAL((Case.ExpectedListener == 2), Second.Indicated.WaitTimeout(0));
+        if (Case.ExpectedListener != 0) {
+            const auto& Result = Case.ExpectedListener == 1 ? First : Second;
+            TEST_EQUAL(Case.CoverMatched, Result.CoverMatched);
+            TEST_EQUAL(Case.ExpectedVersion, Result.QuicVersion);
+        }
+    }
+}
+
+void QuicTestConnectionEncryptedClientHello()
+{
+    const EchHandshake Cases[] = {
+        EchHandshake::Accepted, EchHandshake::CoverAlpn, EchHandshake::WrongKey, EchHandshake::NoKeys,
+        EchHandshake::NoOffer, EchHandshake::ListenerAlpnMismatch, EchHandshake::ConfigurationAlpnMismatch,
+        EchHandshake::UntrustedName, EchHandshake::IpLiteral, EchHandshake::DeferredCertificate,
+        EchHandshake::PortableCertificate, EchHandshake::ClientCertificate
+    };
+    for (auto Case : Cases) {
+        TestEchHandshake(Case);
+    }
+    TestEchListenerRouting();
+    TestEchResumption();
+}
 #endif // QUIC_API_ENABLE_PREVIEW_FEATURES
 
 void

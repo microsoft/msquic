@@ -460,6 +460,8 @@ typedef struct QUIC_BUFFER {
 
 //
 // All the available information describing a new incoming connection.
+// With ECH these are routing hints from ClientHelloOuter. CONNECTED reports the
+// selected ALPN and QUIC_PARAM_TLS_ECH_INNER_SERVER_NAME reports the accepted name.
 //
 typedef struct QUIC_NEW_CONNECTION_INFO {
     uint32_t QuicVersion;
@@ -471,9 +473,9 @@ typedef struct QUIC_NEW_CONNECTION_INFO {
     uint8_t NegotiatedAlpnLength;
     _Field_size_bytes_(CryptoBufferLength)
     const uint8_t* CryptoBuffer;
-    _Field_size_bytes_(ClientAlpnListLength)
+    _Field_size_bytes_opt_(ClientAlpnListLength)
     const uint8_t* ClientAlpnList;
-    _Field_size_bytes_(NegotiatedAlpnLength)
+    _Field_size_bytes_opt_(NegotiatedAlpnLength)
     const uint8_t* NegotiatedAlpn;
     _Field_size_bytes_opt_(ServerNameLength)
     const char* ServerName;
@@ -1008,6 +1010,7 @@ void
 #define QUIC_PARAM_GLOBAL_STATELESS_RETRY_CONFIG        0x0100000D  // QUIC_STATELESS_RETRY_CONFIG
 #ifdef QUIC_API_ENABLE_PREVIEW_FEATURES
 #define QUIC_PARAM_GLOBAL_XDP_MAP_CONFIG                0x0100000E  // QUIC_XDP_MAP_CONFIG[]
+#define QUIC_PARAM_GLOBAL_TLS_ECH_CAPABLE               0x0100000F  // BOOLEAN, get only
 #endif
 
 //
@@ -1029,6 +1032,11 @@ typedef struct QUIC_SCHANNEL_CREDENTIAL_ATTRIBUTE_W {
     void* Buffer;
 } QUIC_SCHANNEL_CREDENTIAL_ATTRIBUTE_W;
 #define QUIC_PARAM_CONFIGURATION_SCHANNEL_CREDENTIAL_ATTRIBUTE_W  0x03000003  // QUIC_SCHANNEL_CREDENTIAL_ATTRIBUTE_W
+#ifdef QUIC_API_ENABLE_PREVIEW_FEATURES
+#define QUIC_PARAM_CONFIGURATION_ECH_CONFIG_LIST        0x03000004  // RFC 9849 ECHConfigList bytes, client only
+#define QUIC_PARAM_CONFIGURATION_ECH_KEYS               0x03000005  // PEM private key and ECHCONFIG, server only
+#define QUIC_PARAM_CONFIGURATION_ECH_OUTER_ALPN         0x03000006  // Length-prefixed ALPN list for ClientHelloOuter, client only
+#endif
 
 //
 // Parameters for Listener.
@@ -1038,6 +1046,7 @@ typedef struct QUIC_SCHANNEL_CREDENTIAL_ATTRIBUTE_W {
 #ifdef QUIC_API_ENABLE_PREVIEW_FEATURES
 #define QUIC_PARAM_LISTENER_CIBIR_ID                    0x04000002  // uint8_t[] {offset, id[]}
 #define QUIC_PARAM_LISTENER_PARTITION_INDEX             0x04000005  // uint16_t
+#define QUIC_PARAM_LISTENER_ECH_ENABLED                 0x04000006  // BOOLEAN, set before ListenerStart
 #endif
 #define QUIC_PARAM_DOS_MODE_EVENTS                      0x04000004  // BOOLEAN
 
@@ -1084,6 +1093,9 @@ typedef struct QUIC_SCHANNEL_CREDENTIAL_ATTRIBUTE_W {
 //
 #define QUIC_PARAM_TLS_HANDSHAKE_INFO                   0x06000000  // QUIC_HANDSHAKE_INFO
 #define QUIC_PARAM_TLS_NEGOTIATED_ALPN                  0x06000001  // uint8_t[] (max 255 bytes)
+#ifdef QUIC_API_ENABLE_PREVIEW_FEATURES
+#define QUIC_PARAM_TLS_ECH_INNER_SERVER_NAME            0x06000002  // Accepted inner DNS name, no terminating NUL
+#endif
 
 #ifdef WIN32 // Schannel specific TLS parameters
 typedef struct QUIC_SCHANNEL_CONTEXT_ATTRIBUTE_W {

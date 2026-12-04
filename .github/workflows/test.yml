@@ -50,6 +50,80 @@ permissions:
   issues: write
 
 jobs:
+  test-encrypted-client-hello:
+    name: OpenSSL Encrypted ClientHello (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: ubuntu-24.04
+          test: ./build-ech/bin/Debug/msquictest
+        - os: windows-2025
+          test: ./artifacts/bin/windows/x64_Release_openssl/msquictest.exe
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ inputs.ref }}
+    - run: git submodule update --init --depth 1 submodules/googletest
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: openssl/openssl
+        ref: e6d19b7ea82019f3b12f1dc6c291e4d7bda36e39 # OpenSSL 4.1.1
+        path: openssl-ech
+        persist-credentials: false
+    - name: Build OpenSSL with ECH on Linux
+      if: runner.os == 'Linux'
+      working-directory: openssl-ech
+      run: |
+        ./config no-tests no-shared --prefix="$RUNNER_TEMP/openssl-ech" --libdir=lib
+        make -j"$(nproc)" build_sw
+        make install_sw
+    - name: Build the Linux tests against external OpenSSL
+      if: runner.os == 'Linux'
+      run: |
+        cmake -S . -B build-ech -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+          -DQUIC_TLS_LIB=openssl -DQUIC_OPENSSL_ROOT_DIR="$RUNNER_TEMP/openssl-ech" \
+          -DQUIC_BUILD_TEST=ON -DQUIC_BUILD_TOOLS=OFF -DQUIC_BUILD_PERF=OFF
+        cmake --build build-ech --target msquictest --parallel
+    - name: Install NASM
+      if: runner.os == 'Windows'
+      uses: ilammy/setup-nasm@72793074d3c8cdda771dba85f6deafe00623038b # v1.5.2
+    - name: Build OpenSSL with ECH on Windows
+      if: runner.os == 'Windows'
+      working-directory: openssl-ech
+      run: |
+        $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        & "$vs/Common7/Tools/Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+        perl Configure VC-WIN64A no-shared no-tests no-makedepend "--prefix=$env:RUNNER_TEMP/openssl-ech" --libdir=lib
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        nmake /nologo install_dev
+    - name: Prepare the Windows test certificates and build against external OpenSSL
+      if: runner.os == 'Windows'
+      run: |
+        git submodule update --init --depth 1 submodules/xdp-for-windows
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        ./scripts/prepare-machine.ps1 -ForTest -Tls openssl
+        ./scripts/build.ps1 -Config Release -Arch x64 -Tls openssl -OpenSSLRootDir "$env:RUNNER_TEMP/openssl-ech" -DisablePerf -DisableTools -ConfigureOnly
+        cmake --build build/windows/x64_openssl --config Release --target msquictest --parallel
+    - name: Exercise ECH negotiation and parameter validation
+      shell: pwsh
+      env:
+        MSQUIC_TEST: ${{ matrix.test }}
+      run: |
+        $tests = 'Handshake.EncryptedClientHello', 'Handshake.EncryptedClientHelloRejectionCertificate',
+          'ParameterValidation.EncryptedClientHello'
+        & $env:MSQUIC_TEST "--gtest_filter=$($tests -join ':')" --gtest_output=xml:ech-results.xml
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        [xml]$results = Get-Content -Raw ech-results.xml
+        $completed = $results.SelectNodes("//testcase[@status='run' and @result='completed']") |
+          ForEach-Object { "$($_.classname).$($_.name)" }
+        foreach ($test in $tests) {
+          if ($test -notin $completed) { throw "Required ECH test did not run: $test" }
+        }
+
   build-windows-kernel:
     name: Build WinKernel
     strategy:
@@ -336,7 +410,7 @@ jobs:
   Complete:
     name: BVT Complete
     if: always()
-    needs: [bvt, bvt-kernel, interop]
+    needs: [bvt, bvt-kernel, interop, test-encrypted-client-hello]
     runs-on: ubuntu-latest
     permissions: {} # No need for any permissions.
     steps:

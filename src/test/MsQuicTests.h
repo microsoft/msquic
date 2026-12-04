@@ -77,6 +77,9 @@ void QuicTestValidateConnection();
 #ifdef QUIC_API_ENABLE_PREVIEW_FEATURES
 void QuicTestValidateConnectionExportKeyingMaterial();
 void QuicTestConnectionExportKeyingMaterial();
+void QuicTestValidateEncryptedClientHello();
+void QuicTestConnectionEncryptedClientHello();
+void QuicTestEncryptedClientHelloRejectionCertificate(const QUIC_CREDENTIAL_CONFIG& ServerCred);
 #endif
 void QuicTestValidateStream(const bool& Connect);
 void QuicTestCloseConnBeforeStreamFlush();
