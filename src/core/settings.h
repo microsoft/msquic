@@ -117,6 +117,7 @@ typedef struct QUIC_SETTINGS_INTERNAL {
     uint8_t StreamMultiReceiveEnabled       : 1;
     uint8_t XdpEnabled                      : 1;
     uint8_t QTIPEnabled                     : 1;
+    uint8_t MinimumMtuInherited             : 1;    // Configured by a parent or storage, still overridable locally.
     uint8_t MtuDiscoveryMissingProbeCount;
 } QUIC_SETTINGS_INTERNAL;
 
