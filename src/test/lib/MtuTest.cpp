@@ -85,23 +85,6 @@ QuicTestMtuSettings()
     MsQuicAlpn Alpn("MsQuicTest");
     {
         {
-            //
-            // Test the maximum MTU keeps its default when it is not set, even
-            // though larger values are supported.
-            //
-            MsQuicSettings Settings;
-            Settings.SetIdleTimeoutMs(3000);
-
-            MsQuicCredentialConfig ClientCredConfig;
-            MsQuicConfiguration ClientConfiguration(Registration, Alpn, Settings, ClientCredConfig);
-            TEST_QUIC_SUCCEEDED(ClientConfiguration.GetInitStatus());
-
-            Settings.IsSetFlags = 0;
-            TEST_QUIC_SUCCEEDED(ClientConfiguration.GetSettings(Settings));
-            TEST_EQUAL(1500, Settings.MaximumMtu);
-        }
-
-        {
             MsQuicSettings Settings;
 
             //
@@ -205,6 +188,32 @@ QuicTestMtuSettings()
         TEST_QUIC_SUCCEEDED(Listener.GetLocalAddr(ServerLocalAddr));
 
         const uint16_t MinimumMtu = 1248;
+
+        {
+            //
+            // Test a started connection keeps the 1500 default maximum when it
+            // is not set, even though larger values are supported. Reading the
+            // configuration is not enough, as the connection settings are
+            // merged separately from it.
+            //
+            MsQuicSettings Settings;
+            Settings.SetIdleTimeoutMs(30000);
+
+            MsQuicCredentialConfig ClientCredConfig;
+            MsQuicConfiguration ClientConfiguration(Registration, Alpn, Settings, ClientCredConfig);
+            TEST_TRUE(ClientConfiguration.IsValid());
+
+            MsQuicConnection Connection(Registration);
+            TEST_QUIC_SUCCEEDED(Connection.GetInitStatus());
+            TEST_QUIC_SUCCEEDED(Connection.Start(ClientConfiguration, ServerLocalAddr.GetFamily(), QUIC_TEST_LOOPBACK_FOR_AF(ServerLocalAddr.GetFamily()), ServerLocalAddr.GetPort()));
+
+            MsQuicSettings CheckSettings;
+            TEST_QUIC_SUCCEEDED(Connection.GetSettings(&CheckSettings));
+
+            Connection.Shutdown(1);
+
+            TEST_EQUAL(1500, CheckSettings.MaximumMtu);
+        }
 
         {
             MsQuicSettings Settings;
@@ -384,6 +393,7 @@ QuicTestMtuDiscovery(const MtuArgs& Params)
 struct MtuJumboServerContext {
     uint64_t BytesReceived {0};
     CxPlatEvent AllDataReceived;
+    volatile bool ConnectionShutdown {false};
 };
 
 static QUIC_STATUS QUIC_API MtuJumboStreamCallback(_In_ MsQuicStream*, _In_opt_ void* Context, _Inout_ QUIC_STREAM_EVENT* Event) {
@@ -397,8 +407,29 @@ static QUIC_STATUS QUIC_API MtuJumboStreamCallback(_In_ MsQuicStream*, _In_opt_ 
 }
 
 static QUIC_STATUS QUIC_API MtuJumboConnectionCallback(_In_ MsQuicConnection*, _In_opt_ void* Context, _Inout_ QUIC_CONNECTION_EVENT* Event) {
+    auto ServerContext = (MtuJumboServerContext*)Context;
     if (Event->Type == QUIC_CONNECTION_EVENT_PEER_STREAM_STARTED) {
         new(std::nothrow) MsQuicStream(Event->PEER_STREAM_STARTED.Stream, CleanUpAutoDelete, MtuJumboStreamCallback, Context);
+    } else if (Event->Type == QUIC_CONNECTION_EVENT_SHUTDOWN_INITIATED_BY_TRANSPORT ||
+        Event->Type == QUIC_CONNECTION_EVENT_SHUTDOWN_INITIATED_BY_PEER) {
+        //
+        // The accepted connection is deleted after shutdown completes, so stop
+        // using it as soon as shutdown starts.
+        //
+        ServerContext->ConnectionShutdown = true;
+    }
+    return QUIC_STATUS_SUCCESS;
+}
+
+struct MtuJumboClientContext {
+    volatile bool ConnectionShutdown {false};
+};
+
+static QUIC_STATUS QUIC_API MtuJumboClientCallback(_In_ MsQuicConnection*, _In_opt_ void* Context, _Inout_ QUIC_CONNECTION_EVENT* Event) {
+    auto ClientContext = (MtuJumboClientContext*)Context;
+    if (Event->Type == QUIC_CONNECTION_EVENT_SHUTDOWN_INITIATED_BY_TRANSPORT ||
+        Event->Type == QUIC_CONNECTION_EVENT_SHUTDOWN_INITIATED_BY_PEER) {
+        ClientContext->ConnectionShutdown = true;
     }
     return QUIC_STATUS_SUCCESS;
 }
@@ -412,20 +443,34 @@ QuicTestMtuDiscoveryJumbo(const MtuJumboArgs& Params)
     // MTU.
     //
     const uint16_t MaximumMtu = 9000;
-    const uint16_t ExpectedMtu = Params.PathMtu;
     const uint32_t DiscoveryTimeoutMs = 60000;
     const uint32_t DataSendCount = 16;
+
+    //
+    // QTIP reserves 12 bytes for the TCP header, so it can't reach 1500.
+    //
+#if defined(QUIC_API_ENABLE_PREVIEW_FEATURES)
+    const uint16_t LocalMtuLimit = UseQTIP ? 1488 : MaximumMtu;
+#else
+    const uint16_t LocalMtuLimit = MaximumMtu;
+#endif
+    const uint16_t ExpectedMtu = CXPLAT_MIN(Params.PathMtu, LocalMtuLimit);
 
     MsQuicRegistration Registration(true);
     TEST_QUIC_SUCCEEDED(Registration.GetInitStatus());
 
     MsQuicAlpn Alpn("MsQuicTest");
     MsQuicSettings Settings;
+    //
+    // Keep both connections alive for longer than the discovery wait, with
+    // keep alives, so they are not idled out and deleted while being polled.
+    //
     Settings.
         SetMaximumMtu(MaximumMtu).
         SetPeerUnidiStreamCount(1).
-        SetIdleTimeoutMs(30000).
-        SetDisconnectTimeoutMs(30000);
+        SetKeepAlive(1000).
+        SetIdleTimeoutMs(DiscoveryTimeoutMs * 4).
+        SetDisconnectTimeoutMs(DiscoveryTimeoutMs * 4);
 
     MsQuicConfiguration ServerConfiguration(Registration, Alpn, Settings, ServerSelfSignedCredConfig);
     TEST_QUIC_SUCCEEDED(ServerConfiguration.GetInitStatus());
@@ -445,17 +490,21 @@ QuicTestMtuDiscoveryJumbo(const MtuJumboArgs& Params)
     uint16_t DropPacketSize = (Params.PathMtu < MaximumMtu) ? Params.PathMtu : 0;
     MtuDropHelper PathLimiter(DropPacketSize, ServerLocalAddr.GetPort(), DropPacketSize);
 
-    MsQuicConnection Connection(Registration);
+    MtuJumboClientContext ClientContext;
+    MsQuicConnection Connection(Registration, CleanUpManual, MtuJumboClientCallback, &ClientContext);
     TEST_QUIC_SUCCEEDED(Connection.GetInitStatus());
     TEST_QUIC_SUCCEEDED(Connection.Start(ClientConfiguration, ServerLocalAddr.GetFamily(), QUIC_TEST_LOOPBACK_FOR_AF(ServerLocalAddr.GetFamily()), ServerLocalAddr.GetPort()));
 
     //
     // Discovery probes in small increments, so wait for both sides to reach the
-    // expected MTU instead of using a fixed delay.
+    // expected MTU instead of using a fixed delay. A shutdown of either side
+    // fails the test, since the accepted connection is freed after it.
     //
     QUIC_STATISTICS_V2 ClientStats {};
     QUIC_STATISTICS_V2 ServerStats {};
     for (uint32_t WaitedMs = 0; WaitedMs < DiscoveryTimeoutMs; WaitedMs += 100) {
+        TEST_FALSE(ClientContext.ConnectionShutdown);
+        TEST_FALSE(ServerContext.ConnectionShutdown);
         TEST_QUIC_SUCCEEDED(Connection.GetStatistics(&ClientStats));
         MsQuicConnection* ServerConnection = Listener.LastConnection;
         if (ServerConnection != nullptr) {
