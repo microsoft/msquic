@@ -64,6 +64,18 @@ Most of developer should be under [vendor_ccs]. Please follow instruction in [ve
 ### Login OSS-Fuzz dashabord
 Your email need to be associated with google account
 
+## OSS-Fuzz build integration
+The OSS-Fuzz integration uses two scripts from this repository:
+- `scripts/build.ps1 -ForFuzzing` configures and builds the `all_fuzzers` CMake target.
+- `scripts/oss-fuzz-binplace.ps1` copies the fuzzers listed in `src/fuzzing/oss-fuzz.json` and their optional runtime settings to `$OUT`.
+These scripts are intended to be invoked from `projects/msquic/build.sh` in the google/oss-fuzz repository.
+
+### Adding a new fuzzer
+To add a new fuzzer to OSS-Fuzz:
+1. Register the fuzzer in `src/fuzzing/CMakeLists.txt` using `add_oss_fuzzer()` and add it to the `all_fuzzers` target.
+    - For example, add `add_oss_fuzzer(my_fuzz "${CMAKE_CURRENT_SOURCE_DIR}/my_fuzz.c")` and include `my_fuzz` in the `all_fuzzers` target's `DEPENDS` list.
+2. Add the executable name to `src/fuzzing/oss-fuzz.json`. Put optional libFuzzer settings under `options.libfuzzer`.
+
 ## Before adding change....
 Please go to [msquic project directory] in [OSS-Fuzz] whether your change can be run without issue.  
 You might need to change `Dockerfile` and/or `build.sh` for installing libraries, COPYing fuzzing source, configuration files and build options.
