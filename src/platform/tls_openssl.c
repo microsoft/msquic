@@ -1027,20 +1027,27 @@ CxPlatTlsCertificateVerifyCallback(
         }
     }
 
-    if ((TlsContext->SecConfig->Flags & QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED) &&
-        !TlsContext->SecConfig->Callbacks.CertificateReceived(
+    if (TlsContext->SecConfig->Flags & QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED) {
+        BOOLEAN Accepted = TlsContext->SecConfig->Callbacks.CertificateReceived(
             TlsContext->Connection,
             (TlsContext->SecConfig->Flags & QUIC_CREDENTIAL_FLAG_USE_PORTABLE_CERTIFICATES) ? (QUIC_CERTIFICATE*)&PortableCertificate : (QUIC_CERTIFICATE*)Cert,
             (TlsContext->SecConfig->Flags & QUIC_CREDENTIAL_FLAG_USE_PORTABLE_CERTIFICATES) ? (QUIC_CERTIFICATE_CHAIN*)&PortableChain : (QUIC_CERTIFICATE_CHAIN*)X509Ctx,
             0,
-            ValidationResult)) {
-        QuicTraceEvent(
-            TlsError,
-            "[ tls][%p] ERROR, %s.",
-            TlsContext->Connection,
-            "Indicate certificate received failed");
-        X509_STORE_CTX_set_error(X509Ctx, X509_V_ERR_CERT_REJECTED);
-        status = FALSE;
+            ValidationResult);
+        if (!Accepted) {
+            QuicTraceEvent(
+                TlsError,
+                "[ tls][%p] ERROR, %s.",
+                TlsContext->Connection,
+                "Indicate certificate received failed");
+            X509_STORE_CTX_set_error(X509Ctx, X509_V_ERR_CERT_REJECTED);
+            status = FALSE;
+        } else if (TlsContext->SecConfig->Flags & (QUIC_CREDENTIAL_FLAG_NO_CERTIFICATE_VALIDATION |
+                   QUIC_CREDENTIAL_FLAG_DEFER_CERTIFICATE_VALIDATION)) {
+            // OpenSSL saves this result in the session. The application owns the
+            // trust decision and the core waits for any pending validation.
+            X509_STORE_CTX_set_error(X509Ctx, X509_V_OK);
+        }
     }
 
     if (PortableCertificate.Buffer) {
