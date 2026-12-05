@@ -19,8 +19,14 @@ Abstract:
 class CryptoTest : public ::testing::Test {
 protected:
     QUIC_CONNECTION Connection{};
-    QUIC_PACKET_KEY DummyKey{};
     uint8_t Data[INITIAL_FLIGHT_LENGTH]{};
+
+    //
+    // QUIC_PACKET_KEY ends in a zero-length array, so it cannot be
+    // declared directly. The code under test only checks the read keys
+    // for NULL, so plain storage is enough.
+    //
+    uint8_t DummyKeyBuffer[sizeof(QUIC_PACKET_KEY)]{};
 
     void SetUp() override
     {
@@ -57,8 +63,9 @@ protected:
         Crypto->RecvTotalConsumed = INITIAL_FLIGHT_LENGTH;
         Crypto->RecvEncryptLevelStartOffset = INITIAL_FLIGHT_LENGTH;
         Crypto->TlsState.ReadKey = QUIC_PACKET_KEY_HANDSHAKE;
-        Crypto->TlsState.ReadKeys[QUIC_PACKET_KEY_INITIAL] = &DummyKey;
-        Crypto->TlsState.ReadKeys[QUIC_PACKET_KEY_HANDSHAKE] = &DummyKey;
+        QUIC_PACKET_KEY* DummyKey = (QUIC_PACKET_KEY*)DummyKeyBuffer;
+        Crypto->TlsState.ReadKeys[QUIC_PACKET_KEY_INITIAL] = DummyKey;
+        Crypto->TlsState.ReadKeys[QUIC_PACKET_KEY_HANDSHAKE] = DummyKey;
     }
 
     void TearDown() override
