@@ -306,7 +306,7 @@ CxPlatTlsCertificateVerifyCallback(
 
     if (!(TlsContext->SecConfig->Flags & QUIC_CREDENTIAL_FLAG_NO_CERTIFICATE_VALIDATION) &&
         !(TlsContext->SecConfig->Flags & QUIC_CREDENTIAL_FLAG_DEFER_CERTIFICATE_VALIDATION) &&
-        !CertificateVerified) {
+        CertificateVerified <= 0) {
         QuicTraceEvent(
             TlsError,
             "[ tls][%p] ERROR, %s.",
