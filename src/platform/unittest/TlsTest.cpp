@@ -16,6 +16,7 @@
 #pragma warning(pop)
 #endif
 #include <fcntl.h>
+#include <string>
 
 #ifdef QUIC_CLOG
 #include "TlsTest.cpp.clog.h"
@@ -32,6 +33,47 @@ const QUIC_HKDF_LABELS HkdfLabels = { "quic key", "quic iv", "quic hp", "quic ku
 
 bool IsWindows2019() { return OsRunner && strcmp(OsRunner, "windows-2019") == 0; }
 bool IsWindows2022() { return OsRunner && strcmp(OsRunner, "windows-2022") == 0; }
+
+#ifdef QUIC_ENABLE_CA_CERTIFICATE_FILE_TESTS
+class ScopedEnvironmentVariable {
+public:
+
+    ScopedEnvironmentVariable(
+        _In_z_ const char* Name,
+        _In_z_ const char* Value
+        ) : Name(Name)
+    {
+        const char* ValueBeforeSet = getenv(Name);
+        if (ValueBeforeSet != nullptr) {
+            OriginalValue = ValueBeforeSet;
+            HadOriginalValue = true;
+        }
+        SetSucceeded = setenv(Name, Value, 1) == 0;
+    }
+
+    ~ScopedEnvironmentVariable()
+    {
+        if (HadOriginalValue) {
+            setenv(Name, OriginalValue.c_str(), 1);
+        } else {
+            unsetenv(Name);
+        }
+    }
+
+    ScopedEnvironmentVariable(const ScopedEnvironmentVariable&) = delete;
+    ScopedEnvironmentVariable& operator=(const ScopedEnvironmentVariable&) = delete;
+    ScopedEnvironmentVariable(ScopedEnvironmentVariable&&) = delete;
+    ScopedEnvironmentVariable& operator=(ScopedEnvironmentVariable&&) = delete;
+
+    bool IsSet() const { return SetSucceeded; }
+
+private:
+    const char* Name {nullptr};
+    std::string OriginalValue {};
+    bool HadOriginalValue {false};
+    bool SetSucceeded {false};
+};
+#endif
 
 struct TlsTest : public ::testing::TestWithParam<bool>
 {
@@ -2060,6 +2102,34 @@ TEST_F(TlsTest, ClientCertificateDeferValidationCa)
     ClientContext.InitializeClient(ClientConfig);
     ServerContext.InitializeServer(ServerConfig);
     DoHandshake(ServerContext, ClientContext);
+}
+
+TEST_F(TlsTest, ClientCertificateDefaultStoreRejectedWithCaFile)
+{
+    // Make the client's CA trusted by OpenSSL's default store so rejection
+    // proves that the explicit CA file excludes default trust anchors.
+    ScopedEnvironmentVariable DefaultCaFile(
+        "SSL_CERT_FILE",
+        ClientCaCertificateFile);
+    ASSERT_TRUE(DefaultCaFile.IsSet());
+
+    CxPlatSecConfig ClientConfig;
+    ClientConfig.Load(CaClientCertParams);
+
+    QUIC_CREDENTIAL_CONFIG ServerCredConfig = *CaSelfSignedCertParams;
+    ServerCredConfig.Flags =
+        CaSelfSignedCertParamsFlags |
+        QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE |
+        QUIC_CREDENTIAL_FLAG_REQUIRE_CLIENT_AUTHENTICATION;
+    ServerCredConfig.CaCertificateFile = ServerCaCertificateFile;
+
+    CxPlatSecConfig ServerConfig;
+    ServerConfig.Load(&ServerCredConfig);
+
+    TlsContext ServerContext, ClientContext;
+    ClientContext.InitializeClient(ClientConfig);
+    ServerContext.InitializeServer(ServerConfig);
+    DoHandshake(ServerContext, ClientContext, DefaultFragmentSize, false, true);
 }
 #endif
 
