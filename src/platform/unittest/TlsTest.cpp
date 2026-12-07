@@ -212,15 +212,17 @@ protected:
         ClientCertParams = (QUIC_CREDENTIAL_CONFIG*)CxPlatGetSelfSignedCert(CXPLAT_SELF_SIGN_CERT_USER, TRUE, NULL);
         ASSERT_NE(nullptr, ClientCertParams);
 
+#ifdef QUIC_ENABLE_CA_CERTIFICATE_FILE_TESTS
         ServerCaCertificateFile = CxPlatGetSelfSignedCertCaCertificateFileName(FALSE);
         ClientCaCertificateFile = CxPlatGetSelfSignedCertCaCertificateFileName(TRUE);
         CaSelfSignedCertParams = (QUIC_CREDENTIAL_CONFIG*)CxPlatGetSelfSignedCert(CXPLAT_SELF_SIGN_CA_CERT_USER, FALSE, ClientCaCertificateFile);
         ASSERT_NE(nullptr, CaSelfSignedCertParams);
         CaSelfSignedCertParamsFlags = CaSelfSignedCertParams->Flags;
         CaClientCertParams = (QUIC_CREDENTIAL_CONFIG*)CxPlatGetSelfSignedCert(CXPLAT_SELF_SIGN_CA_CERT_USER, TRUE, ServerCaCertificateFile);
-        ASSERT_NE(nullptr, ClientCertParams);
+        ASSERT_NE(nullptr, CaClientCertParams);
 
         CaClientCertParams->Flags |= QUIC_CREDENTIAL_FLAG_NO_CERTIFICATE_VALIDATION;
+#endif
         ClientCertParams->Flags |= QUIC_CREDENTIAL_FLAG_NO_CERTIFICATE_VALIDATION;
 
 #ifndef QUIC_DISABLE_PFX_TESTS
@@ -246,6 +248,7 @@ protected:
         SelfSignedCertParams = nullptr;
         CxPlatFreeSelfSignedCert(ClientCertParams);
         ClientCertParams = nullptr;
+#ifdef QUIC_ENABLE_CA_CERTIFICATE_FILE_TESTS
         CxPlatFreeSelfSignedCert(CaSelfSignedCertParams);
         CaSelfSignedCertParams = nullptr;
         CxPlatFreeSelfSignedCert(CaClientCertParams);
@@ -254,6 +257,7 @@ protected:
         ServerCaCertificateFile = nullptr;
         CxPlatFreeSelfSignedCertCaFile(ClientCaCertificateFile);
         ClientCaCertificateFile = nullptr;
+#endif
 #ifndef QUIC_DISABLE_PFX_TESTS
         if (CertParamsFromFile != nullptr) {
             if (CertParamsFromFile->CertificatePkcs12->Asn1Blob) {
@@ -1485,16 +1489,21 @@ TEST_F(TlsTest, DeferredCertificateValidationAllow)
 }
 
 #ifdef QUIC_ENABLE_CA_CERTIFICATE_FILE_TESTS
-TEST_F(TlsTest, ServerCertificateReferenceIdentityMismatch)
+TEST_F(TlsTest, ServerCertificateReferenceIdentity)
 {
     CxPlatClientSecConfigCa ClientConfig(
         QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE);
     CxPlatServerSecConfigCa ServerConfig(
         QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE);
 
-    for (const char* ServerName : {"not-localhost", "127.0.0.1"}) {
+    const struct {
+        const char* Name;
+        bool ExpectError;
+    } Cases[] = {{"localhost", false}, {"not-localhost", true}, {"127.0.0.1", true}};
+    for (const auto& Case : Cases) {
+        SCOPED_TRACE(Case.Name);
         TlsContext ServerContext, ClientContext;
-        ClientContext.InitializeClient(ClientConfig, false, 64, nullptr, ServerName);
+        ClientContext.InitializeClient(ClientConfig, false, 64, nullptr, Case.Name);
         ServerContext.InitializeServer(ServerConfig);
         DoHandshake(
             ServerContext,
@@ -1502,7 +1511,7 @@ TEST_F(TlsTest, ServerCertificateReferenceIdentityMismatch)
             DefaultFragmentSize,
             false,
             false,
-            true);
+            Case.ExpectError);
     }
 }
 

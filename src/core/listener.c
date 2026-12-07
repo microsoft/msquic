@@ -372,7 +372,9 @@ MsQuicListenerStart(
         goto Error;
     }
 
+    CxPlatDispatchLockAcquire(&Listener->Registration->ConnectionLock);
     Listener->Stopped = FALSE;
+    CxPlatDispatchLockRelease(&Listener->Registration->ConnectionLock);
     CxPlatEventReset(Listener->StopEvent);
     CxPlatRefInitialize(&Listener->StartRefCount);
 
@@ -467,7 +469,9 @@ QuicListenerEndStopComplete(
     _In_ QUIC_LISTENER* Listener
     )
 {
+    CxPlatDispatchLockAcquire(&Listener->Registration->ConnectionLock);
     Listener->Stopped = TRUE;
+    CxPlatDispatchLockRelease(&Listener->Registration->ConnectionLock);
     CxPlatEventSet(Listener->StopEvent);
 }
 
@@ -862,6 +866,23 @@ QuicListenerParamSet(
         const void* Buffer
     )
 {
+    if (Param == QUIC_PARAM_LISTENER_ECH_ENABLED) {
+        if (Buffer == NULL || BufferLength != sizeof(BOOLEAN) || *(const BOOLEAN*)Buffer > 1) {
+            return QUIC_STATUS_INVALID_PARAMETER;
+        }
+        BOOLEAN Enabled = *(const BOOLEAN*)Buffer;
+        if (Enabled && !CxPlatTlsSupportsEch()) {
+            return QUIC_STATUS_NOT_SUPPORTED;
+        }
+        QUIC_STATUS Status = QUIC_STATUS_INVALID_STATE;
+        CxPlatDispatchLockAcquire(&Listener->Registration->ConnectionLock);
+        if (Listener->Stopped) {
+            Listener->EchEnabled = Enabled;
+            Status = QUIC_STATUS_SUCCESS;
+        }
+        CxPlatDispatchLockRelease(&Listener->Registration->ConnectionLock);
+        return Status;
+    }
     if (Param == QUIC_PARAM_LISTENER_CIBIR_ID) {
         if (BufferLength > QUIC_MAX_CIBIR_LENGTH + 1) {
             return QUIC_STATUS_INVALID_PARAMETER;
@@ -948,6 +969,20 @@ QuicListenerParamGet(
     QUIC_STATUS Status;
 
     switch (Param) {
+
+    case QUIC_PARAM_LISTENER_ECH_ENABLED:
+        if (*BufferLength < sizeof(BOOLEAN)) {
+            *BufferLength = sizeof(BOOLEAN);
+            return QUIC_STATUS_BUFFER_TOO_SMALL;
+        }
+        if (Buffer == NULL) {
+            return QUIC_STATUS_INVALID_PARAMETER;
+        }
+        *BufferLength = sizeof(BOOLEAN);
+        CxPlatDispatchLockAcquire(&Listener->Registration->ConnectionLock);
+        *(BOOLEAN*)Buffer = Listener->EchEnabled;
+        CxPlatDispatchLockRelease(&Listener->Registration->ConnectionLock);
+        return QUIC_STATUS_SUCCESS;
 
     case QUIC_PARAM_LISTENER_LOCAL_ADDRESS:
 

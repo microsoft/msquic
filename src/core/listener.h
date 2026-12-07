@@ -59,6 +59,11 @@ typedef struct QUIC_LISTENER {
     BOOLEAN Partitioned : 1;
 
     //
+    // Set on a stopped listener. A start reference keeps this policy immutable.
+    //
+    BOOLEAN EchEnabled;
+
+    //
     // The thread ID that the listener is actively indicating a stop compelete
     // callback on.
     //
