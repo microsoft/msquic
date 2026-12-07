@@ -23,10 +23,16 @@
       <meta name="loc:tocFilter" content="Filter by title">
       <meta name="loc:nextArticle" content="Next">
       <meta name="loc:prevArticle" content="Previous">
+      <meta name="loc:pagePrev" content="Previous">
+      <meta name="loc:pageNext" content="Next">
+      <meta name="loc:anchor" content="Anchor">
       <meta name="loc:themeLight" content="Light">
       <meta name="loc:themeDark" content="Dark">
       <meta name="loc:themeAuto" content="Auto">
       <meta name="loc:changeTheme" content="Change theme">
+      <meta name="loc:changeVersion" content="Change version">
+      <meta name="loc:changeLocale" content="Change locale">
+      <meta name="loc:changeMoniker" content="Change moniker">
       <meta name="loc:copy" content="Copy">
       <meta name="loc:downloadPdf" content="Download PDF">
 
@@ -76,8 +82,8 @@
 <p>This directory is used for fuzzing.<br>
 <a href="https://github.com/google/oss-fuzz">OSS-Fuzz</a> automatically builds, runs and reports issue if there is any problem.</p>
 <h2 id="write-fuzzing">Write fuzzing</h2>
-<p><a href="https://github.com/google/oss-fuzz">OSS-Fuzz</a> uses <a href="https://llvm.org/LibFuzzer">LibFuzzer</a> by default which is included in clang.<br>
-Refer <a href="https://llvm.org/LibFuzzer">Libfuzzer</a> official document if you want more detail.</p>
+<p><a href="https://github.com/google/oss-fuzz">OSS-Fuzz</a> uses <a href="https://llvm.org/docs/LibFuzzer.html">LibFuzzer</a> by default which is included in clang.<br>
+Refer <a href="https://llvm.org/docs/LibFuzzer.html">Libfuzzer</a> official document if you want more detail.</p>
 <h2 id="run-locally">Run locally</h2>
 <p>You can build and run code by yourself. <a href="https://github.com/google/oss-fuzz">OSS-Fuzz</a> offers convenient scripts</p>
 <pre><code class="lang-sh">cd $PATH_TO_OSS_FUZZ
@@ -125,6 +131,23 @@ gdb --args /out/msquic/spinquic /out/msquic/testcase
 Most of developer should be under <a href="https://google.github.io/oss-fuzz/getting-started/new-project-guide/#vendor">vendor_ccs</a>. Please follow instruction in <a href="https://google.github.io/oss-fuzz/getting-started/new-project-guide/#vendor">vendor_ccs</a> and feel free to create PR and let us know on issue or discussion.</p>
 <h3 id="login-oss-fuzz-dashabord">Login OSS-Fuzz dashabord</h3>
 <p>Your email need to be associated with google account</p>
+<h2 id="oss-fuzz-build-integration">OSS-Fuzz build integration</h2>
+<p>The OSS-Fuzz integration uses two scripts from this repository:</p>
+<ul>
+<li><code>scripts/build.ps1 -ForFuzzing</code> configures and builds the <code>all_fuzzers</code> CMake target.</li>
+<li><code>scripts/oss-fuzz-binplace.ps1</code> copies the fuzzers listed in <code>src/fuzzing/oss-fuzz.json</code> and their optional runtime settings to <code>$OUT</code>.
+These scripts are intended to be invoked from <code>projects/msquic/build.sh</code> in the google/oss-fuzz repository.</li>
+</ul>
+<h3 id="adding-a-new-fuzzer">Adding a new fuzzer</h3>
+<p>To add a new fuzzer to OSS-Fuzz:</p>
+<ol>
+<li>Register the fuzzer in <code>src/fuzzing/CMakeLists.txt</code> using <code>add_oss_fuzzer()</code> and add it to the <code>all_fuzzers</code> target.
+<ul>
+<li>For example, add <code>add_oss_fuzzer(my_fuzz &quot;${CMAKE_CURRENT_SOURCE_DIR}/my_fuzz.c&quot;)</code> and include <code>my_fuzz</code> in the <code>all_fuzzers</code> target's <code>DEPENDS</code> list.</li>
+</ul>
+</li>
+<li>Add the executable name to <code>src/fuzzing/oss-fuzz.json</code>. Put optional libFuzzer settings under <code>options.libfuzzer</code>.</li>
+</ol>
 <h2 id="before-adding-change">Before adding change....</h2>
 <p>Please go to <a href="https://github.com/google/oss-fuzz/tree/master/projects/msquic">msquic project directory</a> in <a href="https://github.com/google/oss-fuzz">OSS-Fuzz</a> whether your change can be run without issue.<br>
 You might need to change <code>Dockerfile</code> and/or <code>build.sh</code> for installing libraries, COPYing fuzzing source, configuration files and build options.</p>
