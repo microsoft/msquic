@@ -146,6 +146,15 @@ typedef struct CXPLAT_TLS_CONFIG {
     BOOLEAN IsServer;
 
     //
+    // Offer only the key shares that fit a flight in a single datagram,
+    // leaving out the post-quantum ones. For callers that craft a single
+    // Initial datagram by hand and cannot split a ClientHello across two --
+    // the attack tool's valid-Initial flood is the one in the tree. Backends
+    // whose key shares are small anyway may ignore it.
+    //
+    BOOLEAN CompactKeyShare;
+
+    //
     // Connection context for completion callbacks.
     //
     QUIC_CONNECTION* Connection;
