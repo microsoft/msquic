@@ -953,7 +953,7 @@ CxPlatTlsCertificateVerifyCallback(
                 OPENSSL_free(OpenSSLCertBuffer);
             }
 
-            if (!CertificateVerified) {
+            if (CertificateVerified <= 0) {
                 X509_STORE_CTX_set_error(X509Ctx, X509_V_ERR_CERT_REJECTED);
             }
         } else {
@@ -980,7 +980,7 @@ CxPlatTlsCertificateVerifyCallback(
 
     if (!(TlsContext->SecConfig->Flags & QUIC_CREDENTIAL_FLAG_NO_CERTIFICATE_VALIDATION) &&
         !(TlsContext->SecConfig->Flags & QUIC_CREDENTIAL_FLAG_DEFER_CERTIFICATE_VALIDATION) &&
-        !CertificateVerified) {
+        CertificateVerified <= 0) {
         QuicTraceEvent(
             TlsError,
             "[ tls][%p] ERROR, %s.",
@@ -1535,6 +1535,9 @@ CxPlatTlsSecConfigCreate(
     )
 {
     QUIC_CREDENTIAL_FLAGS CredConfigFlags = CredConfig->Flags;
+    const BOOLEAN UseAppProvidedCa =
+        (CredConfigFlags & QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE) &&
+        CredConfig->CaCertificateFile != NULL;
 
     if (CredConfigFlags & QUIC_CREDENTIAL_FLAG_LOAD_ASYNCHRONOUS &&
         CredConfig->AsyncHandler == NULL) {
@@ -1551,6 +1554,10 @@ CxPlatTlsSecConfigCreate(
 #ifdef CX_PLATFORM_USES_TLS_BUILTIN_CERTIFICATE
     CredConfigFlags |= QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION;
 #endif
+
+    if (UseAppProvidedCa) {
+        CredConfigFlags |= QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION;
+    }
 
     if ((CredConfigFlags & QUIC_CREDENTIAL_FLAG_DEFER_CERTIFICATE_VALIDATION) &&
         !(CredConfigFlags & QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED)) {
@@ -1797,7 +1804,8 @@ CxPlatTlsSecConfigCreate(
         goto Exit;
     }
 
-    if (SecurityConfig->Flags & QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION) {
+    if ((SecurityConfig->Flags & QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION) &&
+        !UseAppProvidedCa) {
         Ret = SSL_CTX_set_default_verify_paths(SecurityConfig->SSLCtx);
         if (Ret != 1) {
             QuicTraceEvent(
@@ -2059,8 +2067,9 @@ CxPlatTlsSecConfigCreate(
         }
     }
 
-    if (CredConfigFlags & QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE &&
-        CredConfig->CaCertificateFile) {
+    if (UseAppProvidedCa) {
+        CXPLAT_DBG_ASSERT(
+            CredConfigFlags & QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE);
         Ret =
             SSL_CTX_load_verify_locations(
                 SecurityConfig->SSLCtx,
