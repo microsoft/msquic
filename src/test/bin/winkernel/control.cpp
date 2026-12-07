@@ -512,6 +512,7 @@ ExecuteTestRequest(
     RegisterTestFunction(QuicTestLocalPathChanges);
     RegisterTestFunction(QuicTestMtuSettings);
     RegisterTestFunction(QuicTestMtuDiscovery);
+    RegisterTestFunction(QuicTestMtuDiscoveryJumbo);
 #endif // QUIC_TEST_DATAPATH_HOOKS_ENABLED
     RegisterTestFunction(QuicTestValidAlpnLengths);
     RegisterTestFunction(QuicTestInvalidAlpnLengths);

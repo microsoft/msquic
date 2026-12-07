@@ -53,6 +53,13 @@ CXPLAT_STATIC_ASSERT((SIZEOF_STRUCT_MEMBER(QUIC_BUFFER, Buffer) == sizeof(void*)
 #define CXPLAT_LARGE_SEND_BUFFER_SIZE         0xFFFF
 
 //
+// The maximum MTU reported for a binding. IP_DONTFRAG is not supported on
+// macOS, so larger packets could be IP fragmented and still pass MTU probing.
+// Keep this at 1500 until fragmentation can be prevented.
+//
+#define CXPLAT_KQUEUE_MAX_MTU                 1500
+
+//
 // Contains all the info for a single RX IO operation.
 //
 typedef struct DATAPATH_RX_IO_BLOCK {
@@ -1422,7 +1429,7 @@ CxPlatSocketCreateUdp(
     Binding->Datapath = Datapath;
     Binding->ClientContext = Config->CallbackContext;
     Binding->HasFixedRemoteAddress = (Config->RemoteAddress != NULL);
-    Binding->Mtu = CXPLAT_MAX_MTU;
+    Binding->Mtu = CXPLAT_KQUEUE_MAX_MTU;
     CxPlatRefInitializeEx(&Binding->RefCount, SocketCount);
     if (Config->LocalAddress) {
         CxPlatConvertToMappedV6(Config->LocalAddress, &Binding->LocalAddress);

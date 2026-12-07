@@ -998,6 +998,50 @@ INSTANTIATE_TEST_SUITE_P(
     WithMtuArgs,
     ::testing::ValuesIn(WithMtuArgs::Generate()));
 
+struct WithMtuJumboArgs : public testing::Test,
+    public testing::WithParamInterface<MtuJumboArgs> {
+    static ::std::vector<MtuJumboArgs> Generate() {
+        ::std::vector<MtuJumboArgs> list;
+        for (int Family : { 4, 6 })
+        for (uint16_t PathMtu : { 1500, 9000 })
+            list.push_back({ Family, PathMtu });
+        return list;
+    }
+};
+
+std::ostream& operator << (std::ostream& o, const MtuJumboArgs& args) {
+    return o <<
+        (args.Family == 4 ? "v4" : "v6") << "/" <<
+        args.PathMtu << "/";
+}
+
+TEST_P(WithMtuJumboArgs, MtuDiscoveryJumbo) {
+    TestLoggerT<ParamType> Logger("QuicTestMtuDiscoveryJumbo", GetParam());
+    if (GetParam().PathMtu > 1500) {
+        if (UseDuoNic) {
+            GTEST_SKIP_("DuoNIC does not support jumbo frames");
+        }
+#if defined(QUIC_API_ENABLE_PREVIEW_FEATURES)
+        if (UseQTIP) {
+            GTEST_SKIP_("QTIP limits the MTU");
+        }
+#endif
+#if defined(__APPLE__) || defined(__FreeBSD__)
+        GTEST_SKIP_("kqueue datapath limits the MTU to 1500");
+#endif
+    }
+    if (TestingKernelMode) {
+        ASSERT_TRUE(InvokeKernelTest(FUNC(QuicTestMtuDiscoveryJumbo), GetParam()));
+    } else {
+        QuicTestMtuDiscoveryJumbo(GetParam());
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Mtu,
+    WithMtuJumboArgs,
+    ::testing::ValuesIn(WithMtuJumboArgs::Generate()));
+
 #endif // QUIC_TEST_DATAPATH_HOOKS_ENABLED
 
 TEST(Alpn, ValidAlpnLengths) {
