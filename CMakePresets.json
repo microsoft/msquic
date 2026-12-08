@@ -59,6 +59,7 @@
             "cacheVariables": {
                 "QUIC_OUTPUT_DIR": "${sourceDir}/artifacts/bin/windows/x64_Debug_schannel",
                 "CMAKE_BUILD_TYPE": "Debug",
+                "VCPKG_TARGET_TRIPLET": "x64-windows-static",
                 "QUIC_TLS_LIB": "schannel"
             }
         },
