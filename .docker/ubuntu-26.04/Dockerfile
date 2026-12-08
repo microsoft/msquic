@@ -1,5 +1,5 @@
 # Stage 1: Base image
-FROM ubuntu:26.04@sha256:2260313b31c8c011cd2eebe728008efac1b3982be73eb71348ea2648d2c0e09b AS base
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS base
 
 LABEL org.opencontainers.image.source=https://github.com/microsoft/msquic
 

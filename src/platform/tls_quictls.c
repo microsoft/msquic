@@ -306,7 +306,7 @@ CxPlatTlsCertificateVerifyCallback(
 
     if (!(TlsContext->SecConfig->Flags & QUIC_CREDENTIAL_FLAG_NO_CERTIFICATE_VALIDATION) &&
         !(TlsContext->SecConfig->Flags & QUIC_CREDENTIAL_FLAG_DEFER_CERTIFICATE_VALIDATION) &&
-        !CertificateVerified) {
+        CertificateVerified <= 0) {
         QuicTraceEvent(
             TlsError,
             "[ tls][%p] ERROR, %s.",
@@ -941,6 +941,9 @@ CxPlatTlsSecConfigCreate(
     )
 {
     QUIC_CREDENTIAL_FLAGS CredConfigFlags = CredConfig->Flags;
+    const BOOLEAN UseAppProvidedCa =
+        (CredConfigFlags & QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE) &&
+        CredConfig->CaCertificateFile != NULL;
 
     if (CredConfigFlags & QUIC_CREDENTIAL_FLAG_LOAD_ASYNCHRONOUS &&
         CredConfig->AsyncHandler == NULL) {
@@ -957,6 +960,10 @@ CxPlatTlsSecConfigCreate(
 #ifdef CX_PLATFORM_USES_TLS_BUILTIN_CERTIFICATE
     CredConfigFlags |= QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION;
 #endif
+
+    if (UseAppProvidedCa) {
+        CredConfigFlags |= QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION;
+    }
 
     if ((CredConfigFlags & QUIC_CREDENTIAL_FLAG_DEFER_CERTIFICATE_VALIDATION) &&
         !(CredConfigFlags & QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED)) {
@@ -1218,7 +1225,8 @@ CxPlatTlsSecConfigCreate(
         goto Exit;
     }*/
 
-    if (SecurityConfig->Flags & QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION) {
+    if ((SecurityConfig->Flags & QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION) &&
+        !UseAppProvidedCa) {
         Ret = SSL_CTX_set_default_verify_paths(SecurityConfig->SSLCtx);
         if (Ret != 1) {
             QuicTraceEvent(
@@ -1490,8 +1498,7 @@ CxPlatTlsSecConfigCreate(
         }
     }
 
-    if (CredConfigFlags & QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE &&
-        CredConfig->CaCertificateFile) {
+    if (UseAppProvidedCa) {
         Ret =
             SSL_CTX_load_verify_locations(
                 SecurityConfig->SSLCtx,
@@ -1664,6 +1671,8 @@ CxPlatTlsInitialize(
     QUIC_STATUS Status = QUIC_STATUS_SUCCESS;
     CXPLAT_TLS* TlsContext = NULL;
     uint16_t ServerNameLength = 0;
+    BOOLEAN IsIpLiteral = FALSE;
+    BOOLEAN SessionInstalled = FALSE;
     UNREFERENCED_PARAMETER(State);
 
     CXPLAT_DBG_ASSERT(Config->HkdfLabels);
@@ -1753,7 +1762,7 @@ CxPlatTlsInitialize(
             VerifyParam,
             X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
 
-        BOOLEAN IsIpLiteral =
+        IsIpLiteral =
             X509_VERIFY_PARAM_set1_ip_asc(VerifyParam, TlsContext->ServerName) == 1;
         if (!IsIpLiteral &&
             X509_VERIFY_PARAM_set1_host(VerifyParam, TlsContext->ServerName, 0) != 1) {
@@ -1796,15 +1805,57 @@ CxPlatTlsInitialize(
             if (Bio) {
                 SSL_SESSION* Session = PEM_read_bio_SSL_SESSION(Bio, NULL, 0, NULL);
                 if (Session) {
-                    if (!SSL_set_session(TlsContext->Ssl, Session)) {
-                        QuicTraceEvent(
-                            TlsErrorStatus,
-                            "[ tls][%p] ERROR, %u, %s.",
-                            TlsContext->Connection,
-                            ERR_get_error(),
-                            "SSL_set_session failed");
+                    if (!Config->IsServer &&
+                        !(Config->SecConfig->Flags &
+                          QUIC_CREDENTIAL_FLAG_NO_CERTIFICATE_VALIDATION)) {
+                        //
+                        // Resumption skips the certificate verification callback, so validate
+                        // that the cached certificate matches the current server name now.
+                        //
+                        X509* PeerCert = SSL_SESSION_get0_peer(Session);
+                        BOOLEAN PeerCertMatchesServerName = FALSE;
+                        if (PeerCert != NULL) {
+                            if (IsIpLiteral) {
+                                PeerCertMatchesServerName =
+                                    X509_check_ip_asc(
+                                        PeerCert,
+                                        TlsContext->ServerName,
+                                        0) == 1;
+                            } else {
+                                PeerCertMatchesServerName =
+                                    X509_check_host(
+                                        PeerCert,
+                                        TlsContext->ServerName,
+                                        0,
+                                        X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS,
+                                        NULL) == 1;
+                            }
+                        }
+                        if (!PeerCertMatchesServerName) {
+                            QuicTraceEvent(
+                                TlsError,
+                                "[ tls][%p] ERROR, %s.",
+                                TlsContext->Connection,
+                                PeerCert == NULL ?
+                                    "Session certificate missing; using full handshake" :
+                                    "Session certificate identity mismatch; using full handshake");
+                            SSL_SESSION_free(Session);
+                            Session = NULL;
+                        }
                     }
-                    SSL_SESSION_free(Session);
+                    if (Session != NULL) {
+                        if (!SSL_set_session(TlsContext->Ssl, Session)) {
+                            QuicTraceEvent(
+                                TlsErrorStatus,
+                                "[ tls][%p] ERROR, %u, %s.",
+                                TlsContext->Connection,
+                                ERR_get_error(),
+                                "SSL_set_session failed");
+                        } else {
+                            SessionInstalled = TRUE;
+                        }
+                        SSL_SESSION_free(Session);
+                    }
                 } else {
                     QuicTraceEvent(
                         TlsErrorStatus,
@@ -1824,7 +1875,7 @@ CxPlatTlsInitialize(
             }
         }
 
-        if (Config->IsServer || (Config->ResumptionTicketLength != 0)) {
+        if (Config->IsServer || SessionInstalled) {
             SSL_set_quic_early_data_enabled(TlsContext->Ssl, 1);
         }
     }
