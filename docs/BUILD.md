@@ -4,6 +4,19 @@ First, clone the repo recursively: `git clone --recurse-submodules https://githu
 
 For existing repositories, run `git submodule update --init --recursive` to get all the submodules.
 
+## vcpkg dependencies
+
+Native package dependencies are declared in the root `vcpkg.json`, which pins
+the registry baseline and package versions. All user-mode builds use vcpkg;
+GoogleTest is selected by the `tests` feature when `QUIC_BUILD_TEST=ON`.
+
+Set `VCPKG_ROOT` to an existing, bootstrapped vcpkg installation before building.
+CMake selects the toolchain and derives the dependency triplet from the target
+architecture, platform, and CRT settings. Packages are restored during
+configuration into `vcpkg_installed` in the build directory. Use a fresh build
+directory when changing toolchains or triplets. See the
+[vcpkg CMake documentation](https://learn.microsoft.com/vcpkg/users/buildsystems/cmake-integration).
+
 # Source Code
 
 The source (found in the `src` directory) is divided into several directories:

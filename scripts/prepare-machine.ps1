@@ -578,11 +578,6 @@ if ($ForBuild -or $ForContainerBuild) {
         git submodule init $RootDir/submodules/openssl
     }
 
-    if (!$DisableTest) {
-        Write-Host "Initializing googletest submodule"
-        git submodule init $RootDir/submodules/googletest
-    }
-
     git submodule update --jobs=8
 }
 
@@ -669,4 +664,15 @@ if ($IsMacOS) {
         Write-Host "Setting core dump pattern"
         sudo sysctl -w kern.corefile=%N.%P.core
     }
+}
+
+if ($env:GITHUB_ENV -and ($ForBuild -or $ForContainerBuild) -and !$ForKernel) {
+    if (!$env:VCPKG_ROOT) {
+        $env:VCPKG_ROOT = $env:VCPKG_INSTALLATION_ROOT
+        if (!$env:VCPKG_ROOT -and $IsMacOS) {
+            # macOS images install vcpkg here but export its location through .bashrc.
+            $env:VCPKG_ROOT = '/usr/local/share/vcpkg'
+        }
+    }
+    Add-Content -LiteralPath $env:GITHUB_ENV -Value "VCPKG_ROOT=$env:VCPKG_ROOT" -Encoding utf8
 }

@@ -36,6 +36,7 @@ fn cmake_build() {
     };
 
     // Builds the native MsQuic and installs it into $OUT_DIR.
+    println!("cargo:rerun-if-env-changed=VCPKG_ROOT");
     let mut config = Config::new(".");
     config
         .define("QUIC_ENABLE_LOGGING", logging_enabled)
