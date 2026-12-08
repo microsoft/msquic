@@ -1,0 +1,19 @@
+{
+  "name": "msquic",
+  "version-string": "1",
+  "builtin-baseline": "f52f3fb3c8c927299c560b82f2980c93ee162db6",
+  "features": {
+    "tests": {
+      "description": "Build the MsQuic tests",
+      "dependencies": [
+        "gtest"
+      ]
+    }
+  },
+  "overrides": [
+    {
+      "name": "gtest",
+      "version": "1.18.0"
+    }
+  ]
+}

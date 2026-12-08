@@ -22,11 +22,20 @@ MsQuic is Microsoft's cross-platform C implementation of the IETF QUIC protocol.
 | `src/manifest/` | Windows ETW manifest and CLOG config (`clog.sidecar`, `msquic.clog_config`) |
 | `scripts/` | PowerShell build/test/CI scripts (cross-platform via pwsh) |
 | `docs/` | Documentation: `BUILD.md`, `TEST.md`, `API.md`, `Architecture.md`, etc. |
-| `submodules/` | Git submodules: `googletest`, `quictls`, `openssl`, `clog`, `xdp-for-windows` |
+| `submodules/` | Git submodules: `quictls`, `openssl`, `clog`, `xdp-for-windows` |
 | `cmake/` | CMake helper modules and toolchain files |
 | `.github/workflows/` | CI workflows: `build.yml`, `test.yml`, `cargo.yml`, `check-clog.yml`, `check-dotnet.yml` |
 
 Key files: `CMakeLists.txt` (root build), `version.json` (version info), `.clang-format` (C/C++ style), `src/.editorconfig` (editor settings), `Cargo.toml` (Rust crate config), `rust-toolchain.toml` (Rust 1.93.1).
+
+## vcpkg Dependencies
+
+User-mode builds use vcpkg. Package versions and the registry baseline are pinned
+in the root `vcpkg.json`. The toolchain restores packages using triplets matching
+the target architecture and CRT. Keep dependency-specific integration in
+`cmake/Configure<Dependency>.cmake`, using `find_package` and package-exported targets.
+
+See `docs/BUILD.md` for build instructions.
 
 ## Building (Windows)
 

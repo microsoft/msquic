@@ -33,7 +33,7 @@ if (BUILD_SHARED_LIBS)
     target_link_libraries(msquiccoretest core msquic_platform)
 endif()
 
-target_link_libraries(msquiccoretest inc gtest warnings logging base_link)
+target_link_libraries(msquiccoretest inc GTest::gtest warnings logging base_link)
 
 if (WIN32)
     target_link_libraries(msquiccoretest oldnames)
