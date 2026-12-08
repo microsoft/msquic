@@ -338,6 +338,16 @@ protected:
         uint32_t ExpectedErrorFlags {0};
         QUIC_STATUS ExpectedValidationStatus {QUIC_STATUS_SUCCESS};
 
+        void ExpectUntrustedCertificate()
+        {
+#ifdef _WIN32
+            ExpectedValidationStatus = QUIC_STATUS_CERT_UNTRUSTED_ROOT;
+            ExpectedErrorFlags = CERT_TRUST_IS_UNTRUSTED_ROOT;
+#else
+            ExpectedValidationStatus = QUIC_STATUS_TLS_ERROR;
+#endif
+        }
+
         TlsContext() {
             CxPlatZeroMemory(&State, sizeof(State));
             State.Buffer = (uint8_t*)CXPLAT_ALLOC_NONPAGED(8000, QUIC_POOL_TEST);
@@ -1319,6 +1329,71 @@ TEST_F(TlsTest, HandshakeResumptionRejection)
     ASSERT_NE(nullptr, ServerContext2.ReceivedSessionTicket.Buffer);
     ASSERT_EQ((uint32_t)0, ServerContext2.ReceivedSessionTicket.Length); // TODO - Refactor to send non-zero length ticket
 }
+
+#ifndef QUIC_DISABLE_PFX_TESTS
+TEST_F(TlsTest, HandshakeResumesWhenCachedCertificateMatchesServerName)
+{
+    ASSERT_NE(nullptr, CertParamsFromFile);
+    CxPlatSecConfig ServerConfig;
+    ServerConfig.Load(CertParamsFromFile);
+    CxPlatClientSecConfig ClientConfig(
+        QUIC_CREDENTIAL_FLAG_DEFER_CERTIFICATE_VALIDATION |
+        QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED);
+
+    for (const char* ServerName : {"localhost", "127.0.0.1", "::1"}) {
+        SCOPED_TRACE(ServerName);
+        TlsContext ServerContext, ClientContext;
+        ClientContext.ExpectUntrustedCertificate();
+        ClientContext.InitializeClient(ClientConfig, false, 64, nullptr, ServerName);
+        ServerContext.InitializeServer(ServerConfig);
+        DoHandshake(ServerContext, ClientContext, DefaultFragmentSize, true);
+        ASSERT_NE(nullptr, ClientContext.ReceivedSessionTicket.Buffer);
+        ASSERT_NE((uint32_t)0, ClientContext.ReceivedSessionTicket.Length);
+
+        TlsContext ServerContext2, ClientContext2;
+        ClientContext2.InitializeClient(
+            ClientConfig, false, 64, &ClientContext.ReceivedSessionTicket, ServerName);
+        ServerContext2.InitializeServer(ServerConfig);
+        DoHandshake(ServerContext2, ClientContext2);
+        ASSERT_TRUE(ClientContext2.State.SessionResumed);
+        ASSERT_TRUE(ServerContext2.State.SessionResumed);
+        ASSERT_FALSE(ClientContext2.ReceivedPeerCertificate);
+    }
+}
+
+TEST_F(TlsTest, HandshakeFallsBackWhenCachedCertificateDoesNotMatchServerName)
+{
+    ASSERT_NE(nullptr, CertParamsFromFile);
+    CxPlatSecConfig ServerConfig;
+    ServerConfig.Load(CertParamsFromFile);
+    CxPlatClientSecConfig ClientConfig(
+        QUIC_CREDENTIAL_FLAG_DEFER_CERTIFICATE_VALIDATION |
+        QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED);
+
+    for (const char* ServerName : {"not-localhost", "192.0.2.1", "2001:db8::1"}) {
+        SCOPED_TRACE(ServerName);
+        TlsContext ServerContext, ClientContext;
+        ClientContext.ExpectUntrustedCertificate();
+        ClientContext.InitializeClient(ClientConfig);
+        ServerContext.InitializeServer(ServerConfig);
+        DoHandshake(ServerContext, ClientContext, DefaultFragmentSize, true);
+        ASSERT_NE(nullptr, ClientContext.ReceivedSessionTicket.Buffer);
+        ASSERT_NE((uint32_t)0, ClientContext.ReceivedSessionTicket.Length);
+
+        TlsContext ServerContext2, ClientContext2;
+        ClientContext2.ExpectUntrustedCertificate();
+        ClientContext2.InitializeClient(
+            ClientConfig, false, 64, &ClientContext.ReceivedSessionTicket, ServerName);
+        ServerContext2.InitializeServer(ServerConfig);
+        DoHandshake(ServerContext2, ClientContext2);
+        ASSERT_FALSE(ClientContext2.State.SessionResumed);
+        ASSERT_FALSE(ServerContext2.State.SessionResumed);
+        ASSERT_TRUE(ClientContext2.ReceivedPeerCertificate);
+        ASSERT_TRUE(ClientContext2.State.HandshakeComplete);
+        ASSERT_EQ(nullptr, ClientContext2.State.WriteKeys[QUIC_PACKET_KEY_0_RTT]);
+    }
+}
+#endif // QUIC_DISABLE_PFX_TESTS
 
 TEST_F(TlsTest, HandshakeResumptionClientDisabled)
 {
