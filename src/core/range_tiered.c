@@ -48,7 +48,7 @@ QuicRangeTieredCanPromote(
 // Returns the number of blocks required for the given subrange count.
 // SubRangeCount is the total logical subrange count to represent.
 //
-static uint32_t
+static uint16_t
 QuicRangeTieredGetRequiredBlockCount(
     _In_ uint32_t SubRangeCount
     )
@@ -62,8 +62,10 @@ QuicRangeTieredGetRequiredBlockCount(
     }
 
     // ceil(SubRangeCount/QUIC_RANGE_TIERED_BLOCK_CAPACITY)
-    return
+    const uint32_t BlockCount =
         (SubRangeCount + QUIC_RANGE_TIERED_BLOCK_CAPACITY - 1) / QUIC_RANGE_TIERED_BLOCK_CAPACITY;
+    CXPLAT_DBG_ASSERT(BlockCount <= UINT16_MAX);
+    return (uint16_t)BlockCount;
 }
 
 //
@@ -248,22 +250,6 @@ Error:
 }
 
 //
-// Selects the shorter physically contiguous side of a block-local mutation.
-// If the shorter side wraps, the other side is selected.
-//
-static BOOLEAN
-QuicRangeTieredShouldMovePrefix(
-    _In_ uint32_t PrefixCount,
-    _In_ uint32_t SuffixCount,
-    _In_ BOOLEAN PrefixIsContiguous,
-    _In_ BOOLEAN SuffixIsContiguous
-    )
-{
-    CXPLAT_DBG_ASSERT(PrefixIsContiguous || SuffixIsContiguous);
-    return PrefixIsContiguous && (!SuffixIsContiguous || PrefixCount < SuffixCount);
-}
-
-//
 // Inserts Value into a circular block with one available logical slot.
 // For a full block, the caller first saves the final record and passes Count
 // as QUIC_RANGE_TIERED_BLOCK_CAPACITY - 1.
@@ -295,11 +281,10 @@ QuicRangeTieredInsertLocal(
     const BOOLEAN SuffixIsContiguous =
         (uint32_t)PhysicalIndex + SuffixCount < QUIC_RANGE_TIERED_BLOCK_CAPACITY;
 
-    if (QuicRangeTieredShouldMovePrefix(
-            PrefixCount,
-            SuffixCount,
-            PrefixIsContiguous,
-            SuffixIsContiguous)) {
+    CXPLAT_DBG_ASSERT(PrefixIsContiguous || SuffixIsContiguous);
+
+    if (PrefixIsContiguous &&
+        (!SuffixIsContiguous || PrefixCount < SuffixCount)) {
         // Move the circular start back one slot and wrap at zero.
         if (PrefixCount != 0) {
             memmove(
@@ -347,11 +332,10 @@ QuicRangeTieredRemoveLocal(
     const BOOLEAN SuffixIsContiguous =
         (uint32_t)PhysicalIndex + SuffixCount < QUIC_RANGE_TIERED_BLOCK_CAPACITY;
 
-    if (QuicRangeTieredShouldMovePrefix(
-            PrefixCount,
-            SuffixCount,
-            PrefixIsContiguous,
-            SuffixIsContiguous)) {
+    CXPLAT_DBG_ASSERT(PrefixIsContiguous || SuffixIsContiguous);
+
+    if (PrefixIsContiguous &&
+        (!SuffixIsContiguous || PrefixCount < SuffixCount)) {
         if (PrefixCount != 0) {
             memmove(
                 Tiered->Blocks[BlockIndex] + OriginalStart + 1,
@@ -402,7 +386,7 @@ QuicRangeTieredRemoveOne(
 
     // Publish the new logical size after every backward carry completes.
     Tiered->UsedLength--;
-    Tiered->ActiveBlockCount = (uint16_t)QuicRangeTieredGetRequiredBlockCount(Tiered->UsedLength);
+    Tiered->ActiveBlockCount = QuicRangeTieredGetRequiredBlockCount(Tiered->UsedLength);
 }
 
 _IRQL_requires_max_(DISPATCH_LEVEL)
@@ -505,7 +489,7 @@ QuicRangeTieredRemove(
             *QuicRangeTieredGet(Tiered, Index + Count + i);
     }
     Tiered->UsedLength -= Count;
-    Tiered->ActiveBlockCount = (uint16_t)QuicRangeTieredGetRequiredBlockCount(Tiered->UsedLength);
+    Tiered->ActiveBlockCount = QuicRangeTieredGetRequiredBlockCount(Tiered->UsedLength);
     QuicRangeTieredReleaseExcessBlocks(Tiered);
 }
 

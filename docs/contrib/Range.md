@@ -476,15 +476,15 @@ transitions relate to one another.
 ```text
 +--------------------------- QUIC_RANGE ----------------------------+
 | MaxAllocSize | Mode | AllowedModes                                |
-|                                                                    |
-| Active union member:                                               |
-|                                                                    |
-|   ARRAY                              TIERED                         |
-|   +-----------------------+          +--------------------------+  |
-|   | QUIC_RANGE_ARRAY      |          | QUIC_RANGE_TIERED*       |  |
-|   | stored by value       |          | opaque allocated object  |  |
-|   +-----------------------+          +--------------------------+  |
-+--------------------------------------------------------------------+
+|                                                                   |
+| Active union member:                                              |
+|                                                                   |
+|   ARRAY                              TIERED                       |
+|   +-----------------------+          +--------------------------+ |
+|   | QUIC_RANGE_ARRAY      |          | QUIC_RANGE_TIERED*       | |
+|   | stored by value       |          | opaque allocated object  | |
+|   +-----------------------+          +--------------------------+ |
++-------------------------------------------------------------------+
 ```
 
 `Mode` selects the valid union member. `AllowedModes` determines whether the
