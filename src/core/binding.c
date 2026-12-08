@@ -824,7 +824,7 @@ QuicBindingProcessStatelessOperation(
     QUIC_BINDING* Binding = StatelessCtx->Binding;
     QUIC_RX_PACKET* RecvPacket = StatelessCtx->Packet;
     QUIC_PARTITION* Partition =
-        &MsQuicLib.Partitions[StatelessCtx->Packet->PartitionIndex];
+        &MsQuicLib.Partitions[StatelessCtx->Packet->PartitionIndex % MsQuicLib.PartitionCount];
     QUIC_BUFFER* SendDatagram = NULL;
 
     CXPLAT_DBG_ASSERT(RecvPacket->ValidatedHeaderInv);
@@ -1660,8 +1660,9 @@ QuicBindingReceive(
     // connection it was delivered to.
     //
 
-    CXPLAT_DBG_ASSERT(DatagramChain->PartitionIndex < MsQuicLib.PartitionCount);
-    QUIC_PARTITION* Partition = &MsQuicLib.Partitions[DatagramChain->PartitionIndex];
+    const uint16_t PartitionIndex =
+        DatagramChain->PartitionIndex % MsQuicLib.PartitionCount;
+    QUIC_PARTITION* Partition = &MsQuicLib.Partitions[PartitionIndex];
     const uint64_t PartitionShifted = ((uint64_t)Partition->Index + 1) << 40;
 
     CXPLAT_RECV_DATA* Datagram;
