@@ -45,15 +45,17 @@ static void InitBbrMockConnection(
     QUIC_CONNECTION& Connection,
     uint16_t Mtu)
 {
-    Connection.Paths[0].Mtu = Mtu;
-    Connection.Paths[0].IsActive = TRUE;
+    Connection.Paths.Count = 1;
+    Connection.Paths.NextPathId = 1;
+    Connection.Paths.Paths[0].Mtu = Mtu;
+    Connection.Paths.Paths[0].IsActive = TRUE;
     Connection.Send.NextPacketNumber = 0;
     Connection.Settings.PacingEnabled = FALSE;
     Connection.Settings.HyStartEnabled = FALSE;
     Connection.Settings.NetStatsEventEnabled = FALSE;
-    Connection.Paths[0].GotFirstRttSample = FALSE;
-    Connection.Paths[0].SmoothedRtt = 0;
-    Connection.Paths[0].OneWayDelay = 0;
+    Connection.Paths.Paths[0].GotFirstRttSample = FALSE;
+    Connection.Paths.Paths[0].SmoothedRtt = 0;
+    Connection.Paths.Paths[0].OneWayDelay = 0;
     Connection.Stats.Send.CongestionCount = 0;
     Connection.Stats.Send.PersistentCongestionCount = 0;
     Connection.Send.PeerMaxData = UINT64_MAX;
@@ -372,7 +374,7 @@ TEST_F(BbrTest_DeepTest, OnDataLost_PersistentCongestion)
 {
     InitializeWithDefaults();
     const uint16_t DatagramPayloadLength =
-        QuicPathGetDatagramPayloadSize(&Connection.Paths[0]);
+        QuicPathGetDatagramPayloadSize(&Connection.Paths.Paths[0]);
     uint32_t MinCW = 4 * DatagramPayloadLength;
 
     CC->QuicCongestionControlOnDataSent(CC, 10000);
@@ -396,7 +398,7 @@ TEST_F(BbrTest_DeepTest, OnDataLost_NonPersistent)
 {
     InitializeWithDefaults();
     const uint16_t DatagramPayloadLength =
-        QuicPathGetDatagramPayloadSize(&Connection.Paths[0]);
+        QuicPathGetDatagramPayloadSize(&Connection.Paths.Paths[0]);
     uint32_t MinCW = 4 * DatagramPayloadLength;
 
     CC->QuicCongestionControlOnDataSent(CC, 10000);
@@ -444,7 +446,7 @@ TEST_F(BbrTest_DeepTest, OnDataLost_AlreadyInRecovery)
     // Second loss: RW_local=7600 (already in recovery, no reset),
     // RW = (7600 > 600+MinCW) ? 7600-600 : MinCW = 7000.
     const uint16_t DatagramPayloadLength =
-        QuicPathGetDatagramPayloadSize(&Connection.Paths[0]);
+        QuicPathGetDatagramPayloadSize(&Connection.Paths.Paths[0]);
     uint32_t MinCW = 4 * DatagramPayloadLength;
     // First loss result
     uint32_t RW1 = (8800u > 1200u + MinCW) ? 8800u - 1200u : MinCW;
@@ -1034,7 +1036,7 @@ TEST_F(BbrTest_DeepTest, GetCongestionWindow_InRecovery)
 {
     InitializeWithDefaults();
     const uint16_t DatagramPayloadLength =
-        QuicPathGetDatagramPayloadSize(&Connection.Paths[0]);
+        QuicPathGetDatagramPayloadSize(&Connection.Paths.Paths[0]);
     uint32_t MinCW = 4 * DatagramPayloadLength;
 
     EnterRecovery();
@@ -1053,7 +1055,7 @@ TEST_F(BbrTest_DeepTest, GetCongestionWindow_ProbeRtt)
 {
     InitializeWithDefaults();
     const uint16_t DatagramPayloadLength =
-        QuicPathGetDatagramPayloadSize(&Connection.Paths[0]);
+        QuicPathGetDatagramPayloadSize(&Connection.Paths.Paths[0]);
     uint32_t MinCW = 4 * DatagramPayloadLength;
 
     DriveToProbeRtt();
@@ -1426,7 +1428,7 @@ TEST_F(BbrTest_DeepTest, Initialize_DefaultState)
 {
     InitializeWithDefaults();
     const uint16_t DatagramPayloadLength =
-        QuicPathGetDatagramPayloadSize(&Connection.Paths[0]);
+        QuicPathGetDatagramPayloadSize(&Connection.Paths.Paths[0]);
 
     ASSERT_STREQ(CC->Name, "BBR");
     EXPECT_EQ(Bbr->BbrState, (uint32_t)BBR_STATE_STARTUP);
@@ -1776,7 +1778,7 @@ TEST_F(BbrTest_DeepTest, SetSendQuantum_MediumPacingRate)
     // kLow*8=9,600,000 <= 14,433,593 < kHigh*8=192,000,000
     // → medium pacing rate path → SendQuantum = DatagramPayloadLength * 2
     //
-    const uint16_t DPL = QuicPathGetDatagramPayloadSize(&Connection.Paths[0]);
+    const uint16_t DPL = QuicPathGetDatagramPayloadSize(&Connection.Paths.Paths[0]);
     ASSERT_EQ(Bbr->SendQuantum, (uint64_t)(DPL * 2));
 }
 
@@ -2204,6 +2206,70 @@ TEST_F(BbrTest_DeepTest, ProbeBw_HighGainSuppressesCycleAdvance)
 
     // Cycle should NOT have advanced — still at index 0.
     ASSERT_EQ(Bbr->PacingCycleIndex, (uint8_t)0);
+}
+
+
+//
+// Test: PROBE_BW - Gain Cycle Waits for MinRtt Before Advancing
+// Scenario: Drives to PROBE_BW and advances to a neutral-gain phase (PacingGain ==
+// GAIN_UNIT, index 2..6), where neither the high-gain suppression nor the drain-gain
+// override applies, so only the elapsed-time check can advance the cycle. An ACK
+// arriving after MinRtt / 2 must leave PacingCycleIndex and CycleStart unchanged; an
+// ACK arriving after more than a full MinRtt must advance the cycle.
+//
+TEST_F(BbrTest_DeepTest, ProbeBw_CycleWaitsForMinRtt)
+{
+    InitializeWithDefaults();
+
+    uint64_t TimeNow = DriveToBtlbwFound();
+    ASSERT_EQ(Bbr->BbrState, (uint32_t)BBR_STATE_PROBE_BW);
+
+    // Advance to a neutral-gain phase (index 2..6) whose successor is neutral too.
+    // HasLoss=TRUE forces the cycle past the high-gain index 0 and the drain-gain
+    // index 1. 8 is GAIN_CYCLE_LENGTH in bbr.c.
+    uint64_t LargestAck = 300;
+    uint64_t LargestSent = 310;
+    while (Bbr->PacingCycleIndex < 2 || Bbr->PacingCycleIndex > 6) {
+        TimeNow += Bbr->MinRtt + 1000;
+        CC->QuicCongestionControlOnDataSent(CC, 1200);
+        QUIC_ACK_EVENT Ack = MakeBbrAckEvent(TimeNow, LargestAck, LargestSent, 1200, 50000, 45000, TRUE);
+        Ack.HasLoss = TRUE;
+        CC->QuicCongestionControlOnDataAcknowledged(CC, &Ack);
+        LargestAck += 10;
+        LargestSent += 10;
+    }
+
+    ASSERT_GE(Bbr->PacingCycleIndex, (uint32_t)2);
+    ASSERT_LE(Bbr->PacingCycleIndex, (uint32_t)6);
+    ASSERT_EQ(Bbr->PacingGain, (uint32_t)256); // GAIN_UNIT
+
+    const uint32_t CycleIndexBefore = Bbr->PacingCycleIndex;
+    const uint64_t CycleStartBefore = Bbr->CycleStart;
+    const uint64_t MinRtt = Bbr->MinRtt;
+    ASSERT_GT(MinRtt, (uint64_t)0);
+
+    // Half an RTT after CycleStart: 0 < elapsed <= MinRtt, so the cycle must hold.
+    TimeNow += MinRtt / 2;
+    CC->QuicCongestionControlOnDataSent(CC, 1200);
+    QUIC_ACK_EVENT EarlyAck = MakeBbrAckEvent(TimeNow, LargestAck, LargestSent, 1200, 50000, 45000, TRUE);
+    EarlyAck.HasLoss = FALSE;
+    CC->QuicCongestionControlOnDataAcknowledged(CC, &EarlyAck);
+
+    ASSERT_EQ(Bbr->PacingCycleIndex, CycleIndexBefore);
+    ASSERT_EQ(Bbr->PacingGain, (uint32_t)256);
+    ASSERT_EQ(Bbr->CycleStart, CycleStartBefore);
+
+    // More than a full MinRtt after CycleStart: the cycle advances exactly one phase.
+    TimeNow += MinRtt / 2 + 1000;
+    LargestAck += 10;
+    LargestSent += 10;
+    CC->QuicCongestionControlOnDataSent(CC, 1200);
+    QUIC_ACK_EVENT LateAck = MakeBbrAckEvent(TimeNow, LargestAck, LargestSent, 1200, 50000, 45000, TRUE);
+    LateAck.HasLoss = FALSE;
+    CC->QuicCongestionControlOnDataAcknowledged(CC, &LateAck);
+
+    ASSERT_EQ(Bbr->PacingCycleIndex, (CycleIndexBefore + 1) % 8);
+    ASSERT_EQ(Bbr->PacingGain, (uint32_t)256);
 }
 
 

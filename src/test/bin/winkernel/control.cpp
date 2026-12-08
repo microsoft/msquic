@@ -622,6 +622,7 @@ ExecuteTestRequest(
     RegisterTestFunction(QuicTestConnectAndPing_Send0Rtt);
     RegisterTestFunction(QuicTestConnectAndPing_Reject0Rtt);
     RegisterTestFunction(QuicTestCustomTicketValidationAfterShutdown);
+    RegisterTestFunction(QuicTestDeferredTicketValidationData);
 #endif // QUIC_DISABLE_0RTT_TESTS
     RegisterTestFunction(QuicTestConnectAndPing_SendLarge);
     RegisterTestFunction(QuicTestConnectAndPing_SendIntermittently);
@@ -654,6 +655,7 @@ ExecuteTestRequest(
     RegisterTestFunction(QuicTestStreamBlockUnblockConnFlowControl_Bidi);
     RegisterTestFunction(QuicTestStreamBlockUnblockConnFlowControl_Unidi);
     RegisterTestFunction(QuicTestStreamAbortConnFlowControl);
+    RegisterTestFunction(QuicTestTinyStreamRecvWindow);
     RegisterTestFunction(QuicTestOperationPriority);
     RegisterTestFunction(QuicTestConnectionPriority);
     RegisterTestFunction(QuicDrillTestVarIntEncoder);
