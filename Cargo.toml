@@ -68,10 +68,12 @@ include = [
     "/src/**/*.rs",
     "/src/bin",
     "/src/core",
+    "!/src/core/unittest",
     "/src/inc",
     "/src/generated",
     "/src/manifest",
     "/src/platform",
+    "!/src/platform/unittest",
     "/THIRD-PARTY-NOTICES",
 ]
 
