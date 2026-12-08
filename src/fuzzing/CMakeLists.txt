@@ -59,8 +59,13 @@ set_target_properties(oss_fuzz_spinquic PROPERTIES
     OUTPUT_NAME "spinquic"
 )
 
+add_oss_fuzzer(datapath_raw_fuzz
+    "${CMAKE_CURRENT_SOURCE_DIR}/datapath_raw_fuzz.c"
+)
+
 add_custom_target(all_fuzzers
     DEPENDS
         fuzz
         oss_fuzz_spinquic
+        datapath_raw_fuzz
 )
