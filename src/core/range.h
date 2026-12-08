@@ -345,8 +345,11 @@ QuicRangeAddRange(
     );
 
 //
-// Removes a number of subranges from the range. Returns TRUE when callers must
-// reacquire previously returned pointers to retained QUIC_SUBRANGE records.
+// Removes Count subranges starting at Index.
+// Always treat pointers to records originally at or after Index as invalid.
+// A return value of TRUE means pointers before Index may also be invalidated; FALSE preserves them.
+// Array mode returns TRUE on reallocation. Tiered mode always returns TRUE
+// because local shifts can move records before Index without reallocating.
 //
 _IRQL_requires_max_(DISPATCH_LEVEL)
 BOOLEAN
