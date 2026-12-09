@@ -21,7 +21,11 @@ RUN apt-get update && apt-get install --no-install-recommends -y \
     build-essential \
     cmake \
     clang \
+    curl \
     git \
+    zip \
+    unzip \
+    tar \
     make \
     sudo \
     lttng-tools \
@@ -38,6 +42,15 @@ RUN apt-get update && apt-get install --no-install-recommends -y \
     libnuma-dev \
     liburing-dev \
     && rm -rf /var/lib/apt/lists/*
+
+ENV VCPKG_ROOT=/opt/vcpkg
+
+# vcpkg 2026.10.16: pin the tool independently of the project's package-registry baseline.
+RUN git init "$VCPKG_ROOT" \
+    && git -C "$VCPKG_ROOT" remote add origin https://github.com/microsoft/vcpkg.git \
+    && git -C "$VCPKG_ROOT" fetch --depth 1 origin 9eec002df1cd109f8f104cd966a763daf9751489 \
+    && git -C "$VCPKG_ROOT" checkout --detach FETCH_HEAD \
+    && "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 
 RUN gem install fpm
 RUN wget -q https://launchpad.net/ubuntu/+archive/primary/+files/libicu72_72.1-3ubuntu3_amd64.deb \
