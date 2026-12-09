@@ -7,17 +7,12 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 SHELL ["/bin/bash", "-c"]
 
-RUN source /etc/os-release \
-    && apt-get update \
+RUN apt-get update \
     && apt-get install --no-install-recommends -y \
-    apt-transport-https \
     ca-certificates \
     gnupg \
     software-properties-common \
     wget \
-    && wget -O - https://apt.kitware.com/keys/kitware-archive-latest.asc 2>/dev/null | gpg --dearmor - | tee /etc/apt/trusted.gpg.d/kitware.gpg >/dev/null \
-    && apt-add-repository "deb https://apt.kitware.com/ubuntu/ ${VERSION_CODENAME} main" \
-    && apt-get update \
     && apt-get install -y tzdata \
     build-essential \
     cmake \
@@ -27,18 +22,16 @@ RUN source /etc/os-release \
     zip \
     unzip \
     tar \
-    make \
     sudo \
     lttng-tools \
     perl \
-    nasm \
     ruby \
     ruby-dev \
     rpm \
     cppcheck \
     clang-tidy \
     gdb \
-    libicu-dev \
+    libicu78 \
     liblttng-ust-dev \
     libssl-dev \
     libnuma-dev \
@@ -48,21 +41,17 @@ RUN source /etc/os-release \
 ENV VCPKG_ROOT=/opt/vcpkg
 
 # vcpkg 2026.10.16: pin the tool independently of the project's package-registry baseline.
-RUN git init "$VCPKG_ROOT" \
-    && git -C "$VCPKG_ROOT" remote add origin https://github.com/microsoft/vcpkg.git \
-    && git -C "$VCPKG_ROOT" fetch --depth 1 origin 9eec002df1cd109f8f104cd966a763daf9751489 \
-    && git -C "$VCPKG_ROOT" checkout --detach FETCH_HEAD \
+RUN git clone --no-checkout https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" \
+    && git -C "$VCPKG_ROOT" checkout --detach 9eec002df1cd109f8f104cd966a763daf9751489 \
     && "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 
 RUN gem install fpm
 RUN wget -q https://packages.microsoft.com/config/ubuntu/26.04/packages-microsoft-prod.deb -O packages-microsoft-prod.deb \
     && dpkg -i packages-microsoft-prod.deb \
     && rm -f packages-microsoft-prod.deb \
-    && add-apt-repository universe \
     && apt-get update -y \
     && (apt-get install -y powershell || \
-        (apt-get install -y curl \
-        && POWERSHELL_VERSION=7.5.2 \
+        (POWERSHELL_VERSION=7.5.2 \
         && mkdir -p /opt/microsoft/powershell/7 \
         && curl -L -o /tmp/powershell-linux-x64.tar.gz "https://github.com/PowerShell/PowerShell/releases/download/v${POWERSHELL_VERSION}/powershell-${POWERSHELL_VERSION}-linux-x64.tar.gz" \
         && tar zxf /tmp/powershell-linux-x64.tar.gz -C /opt/microsoft/powershell/7 \
