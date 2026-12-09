@@ -511,9 +511,9 @@ TRACEPOINT_EVENT(CLOG_CRYPTO_C, ConnErrorStatus,
                     ConnError,
                     "[conn][%p] ERROR, %s.",
                     Connection,
-                    "Tried to write beyond crypto flow control limit.");
+                    "Ignoring crypto data past the end of a previous encryption level");
 // arg2 = arg2 = Connection = arg2
-// arg3 = arg3 = "Tried to write beyond crypto flow control limit." = arg3
+// arg3 = arg3 = "Ignoring crypto data past the end of a previous encryption level" = arg3
 ----------------------------------------------------------*/
 TRACEPOINT_EVENT(CLOG_CRYPTO_C, ConnError,
     TP_ARGS(
