@@ -1349,6 +1349,9 @@ QuicTestCustomServerCertificateValidation(
     TEST_TRUE(ServerConfiguration.IsValid());
 
     MsQuicCredentialConfig ClientCredConfig(QUIC_CREDENTIAL_FLAG_CLIENT | QUIC_CREDENTIAL_FLAG_NO_CERTIFICATE_VALIDATION | QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED);
+#ifdef QUIC_TEST_OPENSSL_FLAGS
+    ClientCredConfig.Flags |= QUIC_CREDENTIAL_FLAG_USE_PORTABLE_CERTIFICATES;
+#endif
     MsQuicConfiguration ClientConfiguration(Registration, Alpn, Settings, ClientCredConfig);
     TEST_TRUE(ClientConfiguration.IsValid());
 
@@ -1388,7 +1391,9 @@ QuicTestCustomServerCertificateValidation(
                         ServerLocalAddr.GetPort()));
 
                 if (AsyncValidation) {
-                    CxPlatSleep(1000);
+                    TEST_TRUE(Client.WaitForPeerCertReceived());
+                    TEST_EQUAL((uint64_t)0, Client.GetStatistics().TimingHandshakeFlightEnd);
+                    TEST_FALSE(Client.GetIsConnected());
                     TEST_QUIC_SUCCEEDED(Client.SetCustomValidationResult(AcceptCert));
                 }
 
