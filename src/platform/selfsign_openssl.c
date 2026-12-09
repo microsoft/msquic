@@ -108,7 +108,7 @@ GenerateX509Cert(
     EVP_PKEY_CTX *EcKeyCtx = NULL;
     X509 *Cert = NULL;
     X509_NAME *Name = NULL;
-    X509_NAME *IssuerName = NULL;
+    const X509_NAME *IssuerName = NULL;
 
     // Generate private key (RSA)
     PKey = EVP_PKEY_new();
@@ -179,7 +179,11 @@ GenerateX509Cert(
 
     X509_set_pubkey(Cert, PKey);
 
-    Name = X509_get_subject_name(Cert);
+    Name = X509_NAME_new();
+    if (Name == NULL) {
+        Status = QUIC_STATUS_OUT_OF_MEMORY;
+        goto Exit;
+    }
 
     Ret =
         X509_NAME_add_entry_by_txt(
@@ -235,6 +239,11 @@ GenerateX509Cert(
         goto Exit;
     }
 
+    if (X509_set_subject_name(Cert, Name) != 1) {
+        Status = QUIC_STATUS_TLS_ERROR;
+        goto Exit;
+    }
+
     // Issue certificate from CA cert, or create self-signed cert
     if (CaX509 != NULL) {
         IssuerName = X509_get_subject_name(CaX509);
@@ -253,15 +262,23 @@ GenerateX509Cert(
         goto Exit;
     }
 
-    if (GenCaCert == TRUE) {
-        // Set basicConstraints: critical,CA:TRUE
+    {
         X509_EXTENSION *ex;
         X509V3_CTX ctx;
         X509V3_set_ctx_nodb(&ctx);
         X509V3_set_ctx(&ctx, Cert, Cert, NULL, NULL, 0);
 
-        ex = X509V3_EXT_conf_nid(NULL, &ctx, NID_basic_constraints,
-                                 "critical,CA:TRUE");
+        if (GenCaCert) {
+            ex = X509V3_EXT_conf_nid(NULL, &ctx, NID_basic_constraints, "critical,CA:TRUE");
+        } else {
+            char SubjectAltName[sizeof("DNS:") + 253];
+            int Length = snprintf(SubjectAltName, sizeof(SubjectAltName), "DNS:%s", SNI);
+            if (Length < 0 || (size_t)Length >= sizeof(SubjectAltName)) {
+                Status = QUIC_STATUS_INVALID_PARAMETER;
+                goto Exit;
+            }
+            ex = X509V3_EXT_conf_nid(NULL, &ctx, NID_subject_alt_name, SubjectAltName);
+        }
         if (ex == NULL) {
             QuicTraceEvent(
                 LibraryError,
@@ -303,6 +320,7 @@ GenerateX509Cert(
     *OutCert = Cert;
     *PrivKey = PKey;
 
+    X509_NAME_free(Name);
     if (EcKeyCtx != NULL) {
         EVP_PKEY_CTX_free(EcKeyCtx);
         EcKeyCtx = NULL;
@@ -311,6 +329,7 @@ GenerateX509Cert(
     return Status;
 
 Exit:
+    X509_NAME_free(Name);
     if (PKey != NULL) {
         EVP_PKEY_free(PKey);
         PKey= NULL;
