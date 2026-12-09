@@ -27,7 +27,7 @@ if (BUILD_SHARED_LIBS)
     target_link_libraries(msquictest msquic_platform)
 endif()
 
-target_link_libraries(msquictest inc gtest logging base_link)
+target_link_libraries(msquictest inc GTest::gtest logging base_link)
 
 if (WIN32)
     target_link_libraries(msquictest oldnames iphlpapi)

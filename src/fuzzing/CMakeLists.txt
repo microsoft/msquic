@@ -28,8 +28,6 @@ function(add_oss_fuzzer target source)
         "${PROJECT_SOURCE_DIR}/src/generated/common"
         "${PROJECT_SOURCE_DIR}/src/generated/linux"
         "${PROJECT_BINARY_DIR}/_deps/opensslquic-build/${QUIC_TLS_LIB}/include"
-        "${PROJECT_SOURCE_DIR}/submodules/googletest/googletest/include"
-        "${PROJECT_SOURCE_DIR}/submodules/googletest/googletest"
     )
 
     target_link_libraries(${target} PRIVATE

@@ -4,6 +4,23 @@ First, clone the repo recursively: `git clone --recurse-submodules https://githu
 
 For existing repositories, run `git submodule update --init --recursive` to get all the submodules.
 
+## vcpkg dependencies
+
+Native package dependencies are declared in the root `vcpkg.json`, which pins
+the registry baseline and package versions. All user-mode builds use vcpkg;
+GoogleTest is selected by the `tests` feature when `QUIC_BUILD_TEST=ON`.
+
+Set `VCPKG_ROOT` to an existing, bootstrapped vcpkg installation before building.
+CMake selects the toolchain. `build.ps1` supplies the dependency triplet for
+Windows CRT settings and Linux/Android cross-targets; other native builds use
+vcpkg's automatic detection. Direct CMake builds must specify a matching triplet
+when the defaults are unsuitable, such as `-DVCPKG_TARGET_TRIPLET=x64-windows-static`
+for Windows with the default static/partial-static CRT.
+
+Packages are restored during configuration into `vcpkg_installed` in the build
+directory. Use a fresh build directory when changing toolchains or triplets. See the
+[vcpkg CMake documentation](https://learn.microsoft.com/vcpkg/users/buildsystems/cmake-integration).
+
 # Source Code
 
 The source (found in the `src` directory) is divided into several directories:
@@ -228,13 +245,13 @@ Ensure the corresponding "MSVC v142 - VS 2026 (or 2022) C++ (_Arch_) build tools
 VS 2026
 ```
 mkdir build && cd build
-cmake -G 'Visual Studio 18 2026' -A x64 ..
+cmake -G 'Visual Studio 18 2026' -A x64 -DVCPKG_TARGET_TRIPLET=x64-windows-static ..
 ```
 
 VS 2022
 ```
 mkdir build && cd build
-cmake -G 'Visual Studio 17 2022' -A x64 ..
+cmake -G 'Visual Studio 17 2022' -A x64 -DVCPKG_TARGET_TRIPLET=x64-windows-static ..
 ```
 
 ### Linux

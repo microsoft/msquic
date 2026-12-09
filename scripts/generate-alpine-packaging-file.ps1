@@ -15,12 +15,11 @@ class Version
 
 $submodules = git submodule
 
-$processedSubmodules = @("clog", "quictls", "openssl", "googletest")
+$processedSubmodules = @("clog", "quictls", "openssl")
 $placeholderVariables = @{
     "clog" = "CLOG_COMMIT_HASH"
     "quictls" = "QUICTLS_COMMIT_HASH"
     "openssl" = "OPENSSL_COMMIT_HASH"
-    "googletest" = "GOOGLETEST_COMMIT_HASH"
 }
 $versionPlaceholder = "VERSION_PLACEHOLDER"
 $alpinePackagingFile = ((Get-Content "$PSScriptRoot/templates/APKBUILD.template") -join "`n") + "`n"

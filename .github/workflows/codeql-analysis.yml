@@ -32,6 +32,9 @@ jobs:
           fetch-depth: 2
           submodules: 'recursive'
 
+      - name: Set vcpkg root
+        run: echo "VCPKG_ROOT=$VCPKG_INSTALLATION_ROOT" >> "$GITHUB_ENV"
+
       # Install dependencies and build submodules before starting analysis.
       - run: |
          sudo apt-get update

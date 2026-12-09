@@ -399,9 +399,26 @@ function CMake-Execute([String]$Arguments) {
     }
 }
 
+# On Windows, override vcpkg's DLL defaults to keep dependencies static and match MsQuic's CRT.
+# Other native platforms use vcpkg's automatic triplet detection.
+function Get-VcpkgTriplet {
+    if ($Platform -eq "windows") {
+        $Triplet = "$Arch-windows-static"
+        if ($DynamicCRT -and !$StaticCRT) {
+            $Triplet += "-md"
+        }
+        return $Triplet
+    }
+}
+
 # Uses cmake to generate the build configuration files.
 function CMake-Generate {
     $Arguments = ""
+
+    $Triplet = Get-VcpkgTriplet
+    if ($Triplet) {
+        $Arguments += " -DVCPKG_TARGET_TRIPLET=$Triplet"
+    }
 
     if ($Generator.Contains(" ")) {
         $Generator = """$Generator"""
@@ -445,6 +462,7 @@ function CMake-Generate {
         $Arguments += " $Generator"
         $HostArch = "$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)".ToLower()
         if ($HostArch -ne $Arch) {
+            $Arguments += " -DVCPKG_TARGET_TRIPLET=$Arch-linux"
             if ($OneBranch) {
                 $Arguments += " -DONEBRANCH=1"
                 if ($ToolchainFile -eq "") {
@@ -575,6 +593,7 @@ function CMake-Generate {
         } 
     }
     if ($Platform -eq "android") {
+        $Arguments += " -DVCPKG_TARGET_TRIPLET=$Arch-android"
         $NDK = $env:ANDROID_NDK_LATEST_HOME
         $env:PATH = "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$env:PATH"
         $env:ANDROID_NDK_HOME = $NDK
