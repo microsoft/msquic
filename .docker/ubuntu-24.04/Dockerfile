@@ -8,13 +8,10 @@ ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-c"]
 
 RUN apt-get update && apt-get install --no-install-recommends -y \
-    apt-transport-https \
     ca-certificates \
     gnupg \
     software-properties-common \
     wget && \
-    wget -O - https://apt.kitware.com/keys/kitware-archive-latest.asc 2>/dev/null | gpg --dearmor - | tee /etc/apt/trusted.gpg.d/kitware.gpg >/dev/null && \
-    apt-add-repository 'deb https://apt.kitware.com/ubuntu/ jammy main' && \
     apt-add-repository ppa:lttng/stable-2.13 && \
     apt-get update && \
     apt-get install -y tzdata \
@@ -26,11 +23,9 @@ RUN apt-get update && apt-get install --no-install-recommends -y \
     zip \
     unzip \
     tar \
-    make \
     sudo \
     lttng-tools \
     perl \
-    nasm \
     ruby \
     ruby-dev \
     rpm \
@@ -46,21 +41,16 @@ RUN apt-get update && apt-get install --no-install-recommends -y \
 ENV VCPKG_ROOT=/opt/vcpkg
 
 # vcpkg 2026.10.16: pin the tool independently of the project's package-registry baseline.
-RUN git init "$VCPKG_ROOT" \
-    && git -C "$VCPKG_ROOT" remote add origin https://github.com/microsoft/vcpkg.git \
-    && git -C "$VCPKG_ROOT" fetch --depth 1 origin 9eec002df1cd109f8f104cd966a763daf9751489 \
-    && git -C "$VCPKG_ROOT" checkout --detach FETCH_HEAD \
+RUN git clone --no-checkout https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" \
+    && git -C "$VCPKG_ROOT" checkout --detach 9eec002df1cd109f8f104cd966a763daf9751489 \
     && "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 
 RUN gem install fpm
-RUN wget -q https://launchpad.net/ubuntu/+archive/primary/+files/libicu72_72.1-3ubuntu3_amd64.deb \
-    && dpkg -i ./libicu72_72.1-3ubuntu3_amd64.deb \
-    && rm ./libicu72_72.1-3ubuntu3_amd64.deb \
-    && wget -q https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -O packages-microsoft-prod.deb && \
-    sudo dpkg -i packages-microsoft-prod.deb && \
-    sudo add-apt-repository universe && \
-    sudo apt-get update -y && \
-    sudo apt-get install -y \
+RUN wget -q https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -O packages-microsoft-prod.deb && \
+    dpkg -i packages-microsoft-prod.deb && \
+    rm packages-microsoft-prod.deb && \
+    apt-get update -y && \
+    apt-get install -y \
         # INSTALL POWERSHELl
         powershell \
     && rm -rf /var/lib/apt/lists/*
