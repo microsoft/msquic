@@ -19,9 +19,11 @@ typedef struct QUIC_CREDENTIAL_CONFIG {
     };
     const char* Principal;
     void* Reserved; // Currently unused
-    QUIC_CREDENTIAL_LOAD_COMPLETE_HANDLER AsyncHandler; // Optional
-    QUIC_ALLOWED_CIPHER_SUITE_FLAGS AllowedCipherSuites;// Optional
-    const char* CaCertificateFile;                      // Optional
+    QUIC_CREDENTIAL_LOAD_COMPLETE_HANDLER AsyncHandler;         // Optional w/ QUIC_CREDENTIAL_FLAG_LOAD_ASYNCHRONOUS
+    QUIC_ALLOWED_CIPHER_SUITE_FLAGS AllowedCipherSuites;        // Optional w/ QUIC_CREDENTIAL_FLAG_SET_ALLOWED_CIPHER_SUITES
+    const char* CaCertificateFile;                              // Optional w/ QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE
+    uint32_t MultipleCount;                                     // Optional w/ QUIC_CREDENTIAL_FLAG_SET_MULTIPLE
+    QUIC_ALLOWED_CERTIFICATE_ALGORITHM_FLAGS AllowedCertAlgs;   // Optional w/ QUIC_CREDENTIAL_FLAG_SET_ALLOWED_CERTIFICATE_ALGORITHMS
 } QUIC_CREDENTIAL_CONFIG;
 ```
 
@@ -166,6 +168,14 @@ Only valid for OpenSSL.
 
 The following flag can be set to explicitly disable AIA retrievals. Only valid on Windows.
 
+`QUIC_CREDENTIAL_FLAG_SET_MULTIPLE`
+
+Enable setting multiple certificates on the configuration. This changes the `CertificateHash` and `CertificateHashStore` members into pointers to an array, and the array length is read from the `MultipleCount` member. Only available on Schannel.
+
+`QUIC_CREDENTIAL_FLAG_SET_ALLOWED_CERTIFICATE_ALGORITHMS`
+
+Enable setting which asymmetric key algorithms are allowed on the peer's certificate via the `AllowedCertAlgs` member. Only available on Schannel.
+
 #### `CertificateHash`
 
 Must **only** use with `QUIC_CREDENTIAL_TYPE_CERTIFICATE_HASH` type.
@@ -212,6 +222,17 @@ built-in certificate validation when this file is configured
 (implicitly sets `QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION`).
 Must be used with `QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE`.
 Only valid for OpenSSL.
+
+#### `MultipleCount`
+
+Count of credentials in array pointed to by `CertificateHash` or `CertificateHashStore`.
+Must be used with `QUIC_CREDENTIAL_FLAG_SET_MULTIPLE`.
+
+#### `AllowedCertAlgs`
+
+A set of flags representing algorithms the peer's certificate is allowed to have.
+This enables a client to tell a server with multiple certificates which one to send.
+Must be used with `QUIC_CREDENTIAL_FLAG_SET_ALLOWED_CERTIFICATE_ALGORITHMS`.
 
 # Remarks
 
