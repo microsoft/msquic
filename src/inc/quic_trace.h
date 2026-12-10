@@ -197,11 +197,15 @@ clog_stdout(struct clog_param ** head, const char * format, ...)
 #if defined(QUIC_EVENTS_STDOUT) || defined(QUIC_LOGS_STUB)
 
 //
-// The format string is forwarded with the variadic arguments, so the list the
-// file and line are appended to is never empty. The traditional MSVC
-// preprocessor keeps the comma in front of an empty __VA_ARGS__ that is
-// followed by more arguments, and it only splits a forwarded __VA_ARGS__ back
-// into separate arguments after one more expansion.
+// _QuicTraceExpand solves two issues:
+// It forwards Fmt together with the optional values so appending __FILE__ and
+// __LINE__ never follows an empty __VA_ARGS__. This avoids the extra comma
+// emitted by the traditional MSVC preprocessor for argument-free traces.
+//
+// Traditional MSVC also packs forwarded __VA_ARGS__ into one macro argument.
+// _QuicTraceExpand forces an extra expansion/rescan so _QuicTrace receives
+// Fmt separately from the values. Without it, a call such as
+// QuicTrace(Test, "%d", n) incorrectly binds both "%d" and n to Fmt.
 //
 #define _QuicTraceExpand(X) X
 #define _QuicTrace(Name, Fmt, ...)                                             \
