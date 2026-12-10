@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8">
+      <title>Range Architecture </title>
+      <meta name="viewport" content="width=device-width, initial-scale=1.0">
+      <meta name="title" content="Range Architecture ">
+      
+      
+      <link rel="icon" href="../../favicon.ico">
+      <link rel="stylesheet" href="../../public/docfx.min.css">
+      <link rel="stylesheet" href="../../public/main.css">
+      <meta name="docfx:navrel" content="../../toc.html">
+      <meta name="docfx:tocrel" content="toc.html">
+      
+      <meta name="docfx:rel" content="../../">
+      
+      
+      <meta name="docfx:docurl" content="https://github.com/microsoft/msquic/blob/main/docs/contrib/Range.md/#L1">
+      <meta name="loc:inThisArticle" content="In this article">
+      <meta name="loc:searchResultsCount" content="{count} results for &quot;{query}&quot;">
+      <meta name="loc:searchNoResults" content="No results for &quot;{query}&quot;">
+      <meta name="loc:tocFilter" content="Filter by title">
+      <meta name="loc:nextArticle" content="Next">
+      <meta name="loc:prevArticle" content="Previous">
+      <meta name="loc:pagePrev" content="Previous">
+      <meta name="loc:pageNext" content="Next">
+      <meta name="loc:anchor" content="Anchor">
+      <meta name="loc:themeLight" content="Light">
+      <meta name="loc:themeDark" content="Dark">
+      <meta name="loc:themeAuto" content="Auto">
+      <meta name="loc:changeTheme" content="Change theme">
+      <meta name="loc:changeVersion" content="Change version">
+      <meta name="loc:changeLocale" content="Change locale">
+      <meta name="loc:changeMoniker" content="Change moniker">
+      <meta name="loc:copy" content="Copy">
+      <meta name="loc:downloadPdf" content="Download PDF">
+
+      <script type="module" src="./../../public/docfx.min.js"></script>
+
+      <script>
+        const theme = localStorage.getItem('theme') || 'auto'
+        document.documentElement.setAttribute('data-bs-theme', theme === 'auto' ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : theme)
+      </script>
+
+  </head>
+
+  <body class="tex2jax_ignore" data-layout="" data-yaml-mime="">
+    <header class="bg-body border-bottom">
+      <nav id="autocollapse" class="navbar navbar-expand-md" role="navigation">
+        <div class="container-xxl flex-nowrap">
+          <a class="navbar-brand" href="../../index.html">
+            <img id="logo" class="svg" src="../../logo.svg" alt="">
+            
+          </a>
+          <button class="btn btn-lg d-md-none border-0" type="button" data-bs-toggle="collapse" data-bs-target="#navpanel" aria-controls="navpanel" aria-expanded="false" aria-label="Toggle navigation">
+            <i class="bi bi-three-dots"></i>
+          </button>
+          <div class="collapse navbar-collapse" id="navpanel">
+            <div id="navbar">
+              <form class="search" role="search" id="search">
+                <i class="bi bi-search"></i>
+                <input class="form-control" id="search-query" type="search" disabled placeholder="Search" autocomplete="off" aria-label="Search">
+              </form>
+            </div>
+          </div>
+        </div>
+      </nav>
+    </header>
+
+    <main class="container-xxl">
+      <div class="toc-offcanvas">
+        <div class="offcanvas-md offcanvas-start" tabindex="-1" id="tocOffcanvas" aria-labelledby="tocOffcanvasLabel">
+          <div class="offcanvas-header">
+            <h5 class="offcanvas-title" id="tocOffcanvasLabel">Table of Contents</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="offcanvas" data-bs-target="#tocOffcanvas" aria-label="Close"></button>
+          </div>
+          <div class="offcanvas-body">
+            <nav class="toc" id="toc"></nav>
+          </div>
+        </div>
+      </div>
+
+      <div class="content">
+        <div class="actionbar">
+          <button class="btn btn-lg border-0 d-md-none" type="button" data-bs-toggle="offcanvas" data-bs-target="#tocOffcanvas" aria-controls="tocOffcanvas" aria-expanded="false" aria-label="Show table of contents">
+            <i class="bi bi-list"></i>
+          </button>
+
+          <nav id="breadcrumb"></nav>
+        </div>
+
+        <article data-uid="">
+<h1 id="range-architecture">Range Architecture</h1>
+
+<p>The range, <code>QUIC_RANGE</code> in <a href="../../src/core/range.h">range.h</a> and
+<a href="../../src/core/range.c">range.c</a>, tracks a set of unique 64-bit values as an
+ordered list of contiguous subranges. It is used for packet numbers,
+acknowledged stream or crypto offsets, and received byte offsets.</p>
+<p>For example, the values <code>1, 2, 3, 7, 8, 20</code> are stored as three records:</p>
+<pre><code class="lang-text">Index 0: Low = 1,  Count = 3  -&gt; 1, 2, 3
+Index 1: Low = 7,  Count = 2  -&gt; 7, 8
+Index 2: Low = 20, Count = 1  -&gt; 20
+</code></pre>
+<p>The common range logic owns ordering, searching, merging, trimming, and the
+public interface. The records can be stored by either a contiguous array or a
+tiered collection of fixed-size blocks. Callers see the same logical sequence
+regardless of the active storage representation.</p>
+<h2 id="interface">Interface</h2>
+<p>The <code>QUIC_RANGE</code> interface is declared in
+<a href="../../src/core/range.h">range.h</a>. Callers interact with it through:</p>
+<ul>
+<li><strong>Add</strong>, <code>QuicRangeAddValue</code> and <code>QuicRangeAddRange</code> - Inserts values and
+merges overlapping or adjacent subranges.</li>
+<li><strong>Query</strong>, <code>QuicRangeGetRange</code>, <code>QuicRangeGetMin</code>, <code>QuicRangeGetMax</code>,
+<code>QuicRangeSize</code>, and <code>QuicRangeGet</code> - Searches or enumerates the normalized
+subranges.</li>
+<li><strong>Discard</strong>, <code>QuicRangeSetMin</code> and <code>QuicRangeRemoveSubranges</code> - Trims values
+from the front or removes logical subrange records.</li>
+</ul>
+<p>Initialization, reset, and cleanup complete the interface.</p>
+<h3 id="general-usage">General Usage</h3>
+<p>A caller initializes a range with:</p>
+<ul>
+<li><code>MaxAllocSize</code>, the byte budget for its active storage representation.</li>
+<li><code>AllowedModes</code>, the storage representations that the caller permits.</li>
+</ul>
+<p>Every range starts in array mode. A caller can allow:</p>
+<ul>
+<li><code>QUIC_RANGE_MODE_ARRAY</code></li>
+<li><code>QUIC_RANGE_MODE_ARRAY | QUIC_RANGE_MODE_TIERED</code></li>
+</ul>
+<p>Tiered-only initialization is not supported. <code>Mode</code> identifies the active
+representation, while <code>AllowedModes</code> records the policy chosen at
+initialization. These values are intentionally separate: a tiered-capable range
+still begins in array mode and promotes only when necessary.</p>
+<p>The caller normally adds values or ranges and lets <code>QUIC_RANGE</code> normalize them.
+Adding a value already present does not create another record. Adding a range
+that overlaps or touches existing records expands the first matching record and
+removes any later records that it subsumes.</p>
+<p><code>QuicRangeSize</code> returns the number of <code>QUIC_SUBRANGE</code> records, not the number of
+individual 64-bit values represented by those records.</p>
+<p>Pointers returned by <code>QuicRangeGet</code> or <code>QuicRangeAddRange</code> refer to internal
+storage. A later mutation can move records or replace the active
+representation, so callers must not assume those pointers remain valid across
+mutations.</p>
+<h3 id="subrange-representation">Subrange Representation</h3>
+<p>Each logical record is a <code>QUIC_SUBRANGE</code>, declared in
+<a href="../../src/core/range_subrange.h">range_subrange.h</a>:</p>
+<p><code>Low</code>
+: The smallest value represented by the record.</p>
+<p><code>Count</code>
+: The number of consecutive values represented by the record.</p>
+<p>The inclusive high value is:</p>
+<pre><code class="lang-text">High = Low + Count - 1
+</code></pre>
+<p>The common logical invariants are:</p>
+<ul>
+<li>Every record has a nonzero <code>Count</code>.</li>
+<li>Records are ordered by increasing <code>Low</code>.</li>
+<li>Records do not overlap.</li>
+<li>Adjacent records are merged, so there is at least one missing value between
+consecutive records.</li>
+<li>Logical indexes identify subrange records, not individual values.</li>
+<li>The first record contains the minimum value.</li>
+<li>The final record contains the maximum value.</li>
+</ul>
+<h2 id="storage-modes">Storage Modes</h2>
+<p>The two backends trade simple contiguous storage for scalable mutation without
+reallocating one very large array.</p>
+<table>
+<thead>
+<tr>
+<th>Mode</th>
+<th>Storage</th>
+<th>Normal use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Array</td>
+<td>Embedded records, then one contiguous heap allocation</td>
+<td>All ranges and all small range sets</td>
+</tr>
+<tr>
+<td>Tiered</td>
+<td>A directory of independent 256-record blocks</td>
+<td>Large range sets whose callers explicitly opt in</td>
+</tr>
+</tbody>
+</table>
+<p>The following current callers opt in to tiered storage:</p>
+<ul>
+<li>Stream sparse acknowledgement ranges.</li>
+<li>Crypto sparse acknowledgement ranges.</li>
+<li>Receive-buffer written ranges.</li>
+</ul>
+<p>Packet-number ACK tracking, duplicate detection, and decoded ACK workspaces
+remain array-only because their bounded behavior is part of their existing
+policy.</p>
+<h2 id="internal-design">Internal Design</h2>
+<p>At a high level, the implementation:</p>
+<ul>
+<li>Stores a sorted logical vector of normalized <code>QUIC_SUBRANGE</code> records.</li>
+<li>Uses binary search to locate overlapping records or insertion positions.</li>
+<li>Keeps interval semantics independent of the storage backend.</li>
+<li>Starts with eight embedded array records.</li>
+<li>Grows the array geometrically while the range is small.</li>
+<li>Optionally promotes a full 256-record array to tiered storage.</li>
+<li>Demotes a tiered range back to its embedded array when it becomes small.</li>
+<li>Keeps mutations transactional when new tiered blocks are required.</li>
+</ul>
+<h3 id="data-structures">Data Structures</h3>
+<p>The implementation is split across several files:</p>
+<ul>
+<li><a href="../../src/core/range.h">range.h</a> and
+<a href="../../src/core/range.c">range.c</a> own the facade, shared semantics, searching,
+promotion, and demotion.</li>
+<li><a href="../../src/core/range_array.h">range_array.h</a> and
+<a href="../../src/core/range_array.c">range_array.c</a> own contiguous array storage.</li>
+<li><a href="../../src/core/range_tiered.h">range_tiered.h</a> and
+<a href="../../src/core/range_tiered.c">range_tiered.c</a> own block-based storage.</li>
+<li><a href="../../src/core/range_subrange.h">range_subrange.h</a> owns the common
+<code>QUIC_SUBRANGE</code> record.</li>
+</ul>
+<h4 id="quic_range"><code>QUIC_RANGE</code></h4>
+<p><code>QUIC_RANGE</code> is the public facade used by core callers.</p>
+<p><code>Array</code> / <code>Tiered</code>
+: A union containing either the array descriptor by value or a pointer to an
+opaque tiered descriptor. <code>Mode</code> determines which member is valid.</p>
+<p><code>MaxAllocSize</code>
+: The maximum number of bytes the active representation may allocate.</p>
+<p><code>Mode</code>
+: The currently active representation.</p>
+<p><code>AllowedModes</code>
+: The representations the caller permits for the lifetime of this range.</p>
+<p><strong>Invariant</strong>: <code>Mode</code> must be one of the representations in <code>AllowedModes</code>.</p>
+<p><strong>Invariant</strong>: Only the union member selected by <code>Mode</code> may be interpreted.</p>
+<h4 id="quic_range_array"><code>QUIC_RANGE_ARRAY</code></h4>
+<p><code>SubRanges</code>
+: Points either to the embedded <code>PreAllocSubRanges</code> array or to a heap
+allocation.</p>
+<p><code>UsedLength</code>
+: The number of live logical records.</p>
+<p><code>AllocLength</code>
+: The number of records that fit in <code>SubRanges</code>.</p>
+<p><code>PreAllocSubRanges</code>
+: Eight records embedded directly in the descriptor.</p>
+<p><strong>Invariant</strong>: <code>UsedLength &lt;= AllocLength</code>.</p>
+<p><strong>Invariant</strong>: Records in <code>[0, UsedLength)</code> are stored in logical order.</p>
+<h4 id="quic_range_tiered"><code>QUIC_RANGE_TIERED</code></h4>
+<p>The tiered descriptor is opaque outside
+<a href="../../src/core/range_tiered.c">range_tiered.c</a>.</p>
+<p><code>Blocks</code>
+: A 256-entry directory of independently allocated record blocks. Each block
+contains 256 <code>QUIC_SUBRANGE</code> records and occupies 4,096 bytes.</p>
+<p><code>Starts</code>
+: The physical slot in each circular block that contains logical slot zero.</p>
+<p><code>UsedLength</code>
+: The total number of live logical records across active blocks.</p>
+<p><code>ActiveBlockCount</code>
+: The number of blocks currently needed to represent <code>UsedLength</code>.</p>
+<p><code>AllocatedBlockCount</code>
+: The number of blocks currently allocated. Inactive allocations can be
+retained for reuse.</p>
+<p><code>MaxBlockCount</code>
+: The maximum number of blocks permitted by both <code>MaxAllocSize</code> and the
+directory capacity.</p>
+<p>The important tiered invariants are:</p>
+<ul>
+<li>Allocated blocks occupy the contiguous directory prefix
+<code>[0, AllocatedBlockCount)</code>.</li>
+<li>Active blocks occupy the prefix <code>[0, ActiveBlockCount)</code>.</li>
+<li><code>ActiveBlockCount &lt;= AllocatedBlockCount &lt;= MaxBlockCount</code>.</li>
+<li>Every non-final active block is full.</li>
+<li>The final active block contains the remaining records.</li>
+<li>Each block's logical order begins at <code>Starts[BlockIndex]</code> and wraps modulo
+256.</li>
+<li>A stable, nonempty tiered range requires
+<code>ceil(UsedLength / 256)</code> active blocks.</li>
+<li>Logical record order is continuous across block boundaries.</li>
+</ul>
+<p>The final active block can temporarily be empty while insertion reserves all
+required storage before moving records. The new logical length is published
+only after the insertion has completed.</p>
+<h3 id="searching-and-normalization">Searching and Normalization</h3>
+<p><code>QuicRangeSearch</code> performs a binary search over the logical subrange sequence.
+The backend does not affect the search:</p>
+<ul>
+<li>Array mode indexes directly into <code>SubRanges</code>.</li>
+<li>Tiered mode maps the logical index to a block and block-local slot.</li>
+</ul>
+<p>A nonnegative search result is a matching record index. A negative result
+encodes the position where a new record would be inserted.</p>
+<p><code>QuicRangeAddRange</code> uses that result to:</p>
+<ol>
+<li>Find the first overlapping or adjacent record.</li>
+<li>Insert a new record if no record can be expanded.</li>
+<li>Expand the selected record to include the new values.</li>
+<li>Remove later records now covered by the expanded record.</li>
+<li>Reacquire its record pointer if removal moved storage.</li>
+</ol>
+<p>The common code therefore preserves the same normalized set semantics for both
+backends.</p>
+<h3 id="array-storage">Array Storage</h3>
+<p>Array mode is optimized for the common case of a small number of subranges.
+Initialization points <code>SubRanges</code> at the eight embedded records, so an empty or
+small range requires no separate allocation.</p>
+<p>When the array fills, it doubles its record capacity:</p>
+<pre><code class="lang-text">8 -&gt; 16 -&gt; 32 -&gt; 64 -&gt; 128 -&gt; 256 -&gt; ...
+</code></pre>
+<p>Tiered-capable ranges intercept growth when a full 256-record array needs
+another record. Otherwise, array growth can continue while its byte budget
+allows.</p>
+<p>Growth allocates a new contiguous array and copies records around the new
+insertion slot. The old heap allocation is then released. Because growth moves
+all records, pointers into the old array become invalid.</p>
+<p>Removal shifts the tail with <code>memmove</code>. If a heap-backed array is less than
+one-quarter full, one removal call can halve its allocation. When the halved
+allocation reaches eight slots, storage returns to the embedded array.</p>
+<p>An active array representation whose budget differs from
+<code>QUIC_MAX_RANGE_ALLOC_SIZE</code> preserves the existing aging behavior. If a full
+array cannot grow and a record above the current minimum is being inserted, the
+lowest record can be discarded to make room. Insertion at the front cannot age
+out an older record and fails instead.</p>
+<p><code>QuicRangeArrayReset</code> removes all logical records but retains the current
+allocation for reuse.</p>
+<h3 id="tiered-storage">Tiered Storage</h3>
+<p>Tiered storage keeps a logical vector while splitting its records into
+independent fixed-size blocks. Adding a block does not relocate the directory's
+existing blocks.</p>
+<p>The constants are:</p>
+<pre><code class="lang-text">Records per block:       256
+Bytes per block:         4,096
+Directory slots:         256
+Theoretical records:     65,536
+</code></pre>
+<p>The byte budget also includes the tiered directory. With the standard 1-MiB
+range budget, 255 data blocks fit, giving an effective capacity of 65,280
+subranges.</p>
+<h4 id="logical-index-mapping">Logical Index Mapping</h4>
+<p>A logical record index maps to a block and a block-local logical slot:</p>
+<pre><code class="lang-text">BlockIndex = Index / 256
+LocalIndex = Index % 256
+</code></pre>
+<p>The physical slot then accounts for the block's circular start:</p>
+<pre><code class="lang-text">PhysicalSlot = (Starts[BlockIndex] + LocalIndex) % 256
+</code></pre>
+<p>This extra mapping allows insertion or removal near the front of a block to
+move the prefix instead of always moving the suffix.</p>
+<h4 id="local-block-mutation">Local Block Mutation</h4>
+<p>For a block-local insertion or removal, the backend computes:</p>
+<ul>
+<li>The number of records before the mutation.</li>
+<li>The number of records after the mutation.</li>
+<li>Whether each side is physically contiguous in the circular block.</li>
+</ul>
+<p>It normally moves the shorter contiguous side. If the shorter side wraps, it
+moves the other side. Zero-length moves skip <code>memmove</code>.</p>
+<p>This bounds a local movement to one block rather than shifting every later
+record in one large allocation.</p>
+<h4 id="cross-block-insertion">Cross-Block Insertion</h4>
+<p>Tiered insertion first calculates the number of blocks required by the
+post-insertion length. All missing blocks are allocated before any record is
+moved.</p>
+<p>If allocation fails:</p>
+<ul>
+<li>Newly allocated blocks from this attempt are released.</li>
+<li>Existing records remain unchanged.</li>
+<li>The insertion returns failure.</li>
+</ul>
+<p>After storage is ready, insertion opens a slot in the target block. If that
+block was full, its final record is saved and carried into the front of the
+next block. The carry continues until it reaches a block with space.
+<code>UsedLength</code> is incremented only after the final carried record is stored.</p>
+<p>When configured capacity is full, tiered storage applies the same budget and
+insertion-position rule as the array's full-capacity path:</p>
+<ul>
+<li>A range whose budget differs from <code>QUIC_MAX_RANGE_ALLOC_SIZE</code> can discard its
+lowest subrange when inserting above the current minimum.</li>
+<li>Insertion at the front fails because discarding the minimum cannot make room
+for a new lower record.</li>
+<li>A <code>QUIC_MAX_RANGE_ALLOC_SIZE</code> range never silently discards data and fails
+insertion instead.</li>
+</ul>
+<p>This equivalence applies only when configured capacity is full. The array can
+also age after an attempted growth allocation fails; a tiered block allocation
+failure before configured capacity is reached remains atomic and does not
+trigger aging.</p>
+<h4 id="cross-block-removal">Cross-Block Removal</h4>
+<p>A single-record removal closes the local slot, then carries the first record of
+each later block backward to keep every earlier active block full.</p>
+<p>For a multi-record removal, the backend estimates two approaches:</p>
+<ul>
+<li>Repeated bounded local removals and backward carries.</li>
+<li>One forward copy of the surviving logical tail.</li>
+</ul>
+<p>It chooses the cheaper estimate. After removal, unused trailing allocations
+can be reclaimed when active utilization falls below one quarter. Some
+capacity is retained for later regrowth; the exact amount is an allocation
+policy, not a structural invariant.</p>
+<h3 id="promotion-and-demotion">Promotion and Demotion</h3>
+<p>Promotion and demotion are facade policies in
+<a href="../../src/core/range.c">range.c</a>, not backend responsibilities.</p>
+<h4 id="promotion">Promotion</h4>
+<p>Promotion is considered only when:</p>
+<ul>
+<li>The active representation is array mode.</li>
+<li><code>AllowedModes</code> includes tiered mode.</li>
+<li>The array has exactly 256 used and allocated records.</li>
+<li>The byte budget can hold the tiered directory and the first two blocks.</li>
+<li>A new disjoint subrange requires a 257th record.</li>
+</ul>
+<p>An addition that merely merges with existing records does not promote.</p>
+<p>Promotion reuses the full 256-record array allocation as tiered block zero:</p>
+<ol>
+<li>Allocate and zero the tiered directory.</li>
+<li>Temporarily reference the array allocation as block zero.</li>
+<li>Allocate block one.</li>
+<li>Insert the new record.</li>
+<li>Publish the tiered pointer and change <code>Mode</code>.</li>
+</ol>
+<p>The embedded array holds only eight records, which is below the 256-record
+promotion threshold. A debug assertion verifies that promotion transfers a
+heap-backed allocation rather than embedded storage.</p>
+<p>The original allocation remains owned by the array backend until every
+required allocation succeeds. If directory or block allocation fails, any new
+tiered state is discarded and the original array representation remains
+unchanged.</p>
+<h4 id="demotion">Demotion</h4>
+<p>After tiered removal, the facade demotes when eight or fewer records remain:</p>
+<ol>
+<li>Copy records in logical order into the embedded array.</li>
+<li>Free the tiered directory and every allocated block.</li>
+<li>Initialize the array descriptor.</li>
+<li>Publish array mode with the copied logical length.</li>
+</ol>
+<p>Public <code>QuicRangeReset</code> frees tiered storage and returns the range directly to
+an empty embedded array.</p>
+<h3 id="memory-management-and-ownership">Memory Management and Ownership</h3>
+<p>Array storage has two ownership states:</p>
+<ul>
+<li><code>PreAllocSubRanges</code> is part of the array descriptor and is never freed.</li>
+<li>A heap-backed <code>SubRanges</code> allocation is owned by the array backend.</li>
+</ul>
+<p>Tiered storage owns:</p>
+<ul>
+<li>The tiered directory.</li>
+<li>Every non-NULL block in its allocated directory prefix.</li>
+</ul>
+<p>Promotion is the ownership transition. Before promotion succeeds, the original
+array still owns block zero. After the new record is inserted and the tiered
+representation is published, the tiered backend owns that allocation.</p>
+<p>Tiered blocks are independent allocations, so allocating a later block does not
+relocate an earlier block. Mutations can still move records within or between
+blocks, so record pointers must not be treated as stable across mutations.</p>
+<p><code>QuicRangeRemoveSubranges</code> returns a pointer-invalidation indication, not a
+success indication:</p>
+<ul>
+<li>Array mode returns <code>TRUE</code> when shrinking changed the backing allocation.</li>
+<li>Tiered mode returns <code>TRUE</code> because removal can move records physically even
+when no allocation is released.</li>
+</ul>
+<h3 id="complexity">Complexity</h3>
+<p>Let <code>n</code> be the number of stored subrange records.</p>
+<table>
+<thead>
+<tr>
+<th>Operation</th>
+<th>Complexity</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Get by logical index</td>
+<td>O(1)</td>
+</tr>
+<tr>
+<td>Get minimum or maximum</td>
+<td>O(1)</td>
+</tr>
+<tr>
+<td>Search</td>
+<td>O(log n)</td>
+</tr>
+<tr>
+<td>Array insertion or removal</td>
+<td>O(n) worst case</td>
+</tr>
+<tr>
+<td>Tiered local mutation</td>
+<td>Bounded by one 256-record block</td>
+</tr>
+<tr>
+<td>Tiered cross-block insertion or removal</td>
+<td>O(n) worst case</td>
+</tr>
+</tbody>
+</table>
+<p>Tiered storage does not change the worst-case complexity of arbitrary
+insertion. Its benefit is that growth does not copy one increasingly large
+contiguous allocation and local mutations can move only part of a fixed-size
+block.</p>
+<h2 id="storage-layout-diagrams">Storage Layout Diagrams</h2>
+<p>The following diagrams show how the facade, backends, and representation
+transitions relate to one another.</p>
+<h3 id="facade-and-active-backend">Facade and Active Backend</h3>
+<pre><code class="lang-text">+--------------------------- QUIC_RANGE ----------------------------+
+| MaxAllocSize | Mode | AllowedModes                                |
+|                                                                   |
+| Active union member:                                              |
+|                                                                   |
+|   ARRAY                              TIERED                       |
+|   +-----------------------+          +--------------------------+ |
+|   | QUIC_RANGE_ARRAY      |          | QUIC_RANGE_TIERED*       | |
+|   | stored by value       |          | opaque allocated object  | |
+|   +-----------------------+          +--------------------------+ |
++-------------------------------------------------------------------+
+</code></pre>
+<p><code>Mode</code> selects the valid union member. <code>AllowedModes</code> determines whether the
+array representation is permitted to promote to tiered storage.</p>
+<h3 id="array-storage-1">Array Storage</h3>
+<p>An empty or small range uses the records embedded in <code>QUIC_RANGE_ARRAY</code>:</p>
+<pre><code class="lang-text">QUIC_RANGE_ARRAY
+
+SubRanges ------------------------------------+
+                                               |
+                                               v
+PreAllocSubRanges: [ R0 ][ R1 ][ R2 ][ ... ][ R7 ]
+                    &lt;------ UsedLength ------&gt;
+                    &lt;--------- 8 slots ---------&gt;
+</code></pre>
+<p>After growth, <code>SubRanges</code> points to a separate contiguous allocation:</p>
+<pre><code class="lang-text">PreAllocSubRanges: [ unused embedded storage ]
+
+SubRanges ---&gt; [ R0 ][ R1 ][ R2 ] ... [ Rn ][ unused ... ]
+                &lt;--------- UsedLength --------&gt;
+                &lt;------------- AllocLength ----------------&gt;
+</code></pre>
+<h3 id="tiered-directory">Tiered Directory</h3>
+<p>This example has three active blocks and two additional allocations retained
+for reuse:</p>
+<pre><code class="lang-text">QUIC_RANGE_TIERED
+
+Directory index:          0          1          2          3          4
+                     +----------+----------+----------+----------+----------+
+Blocks[] ----------&gt; | Block 0  | Block 1  | Block 2  | Block 3  | Block 4  |
+                     +----+-----+----+-----+----+-----+----+-----+----+-----+
+                          |          |          |          |          |
+                          v          v          v          v          v
+                     [256 recs] [256 recs] [partial]  [retained] [retained]
+
+                     &lt;------ ActiveBlockCount -------&gt;
+                     &lt;------------- AllocatedBlockCount ------------&gt;
+</code></pre>
+<p>All non-final active blocks are full. Logical enumeration continues from the
+end of one active block to logical slot zero of the next.</p>
+<h3 id="circular-block-mapping">Circular Block Mapping</h3>
+<p>Suppose a block contains five logical records and
+<code>Starts[BlockIndex] == 253</code>:</p>
+<pre><code class="lang-text">Physical slot:   0    1    2  ...  252   253  254  255
+Stored record:  [L3] [L4] [ ] ...  [ ]  [L0] [L1] [L2]
+                                            ^
+                                            |
+                                         Starts
+
+Logical order:  L0 -&gt; L1 -&gt; L2 -&gt; L3 -&gt; L4
+</code></pre>
+<p>Changing <code>Starts</code> lets a short prefix move across the physical end of the block
+without first normalizing every record back to slot zero.</p>
+<h3 id="promotion-1">Promotion</h3>
+<pre><code class="lang-text">Array mode:
+
+[ R0 ][ R1 ] ... [ R255 ]       new disjoint record
+          full 256-record array           |
+                                          v
+
+Prepare tiered storage:
+
+Directory
+Blocks[0] --------------------&gt; existing array allocation
+Blocks[1] --------------------&gt; newly allocated block
+
+                                          |
+                                          | insertion succeeds
+                                          v
+
+Publish:
+
+Range-&gt;Tiered = Directory
+Range-&gt;Mode = QUIC_RANGE_MODE_TIERED
+</code></pre>
+<p>Until publication, <code>Blocks[0]</code> is only a borrowed reference. If preparation
+fails, the range continues to own and use the original array.</p>
+<h3 id="demotion-1">Demotion</h3>
+<pre><code class="lang-text">Tiered mode with eight or fewer records:
+
+Block 0 -------&gt; [ R0 ][ R1 ] ... [ R7 ]
+                         |
+                         | copy in logical order
+                         v
+
+Embedded array -&gt; [ R0 ][ R1 ] ... [ R7 ]
+
+Free the tiered blocks and directory
+Set Mode = QUIC_RANGE_MODE_ARRAY
+</code></pre>
+<p>Promotion and demotion preserve the same ordered logical subranges. Only their
+physical storage changes.</p>
+
+</article>
+
+        <div class="contribution d-print-none">
+          <a href="https://github.com/microsoft/msquic/blob/main/docs/contrib/Range.md/#L1" class="edit-link">Edit this page</a>
+        </div>
+
+        <div class="next-article d-print-none border-top" id="nextArticle"></div>
+
+      </div>
+
+      <div class="affix">
+        <nav id="affix"></nav>
+      </div>
+    </main>
+
+    <div class="container-xxl search-results" id="search-results"></div>
+
+    <footer class="border-top text-secondary">
+      <div class="container-xxl">
+        <div class="flex-fill">
+          <span>Made with <a href="https://dotnet.github.io/docfx">docfx</a></span>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

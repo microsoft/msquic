@@ -886,6 +886,16 @@
     },
     {
       "type": "Conceptual",
+      "source_relative_path": "docs/contrib/Range.md",
+      "output": {
+        ".html": {
+          "relative_path": "docs/contrib/Range.html"
+        }
+      },
+      "version": ""
+    },
+    {
+      "type": "Conceptual",
       "source_relative_path": "docs/contrib/ReceiveBuffer.md",
       "output": {
         ".html": {
