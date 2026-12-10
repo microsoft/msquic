@@ -12,7 +12,7 @@ endif()
 set(SOURCES crypt.c hashtable.c pcp.c platform_worker.c toeplitz.c)
 
 if("${CX_PLATFORM}" STREQUAL "windows")
-    set(SOURCES ${SOURCES} platform_winuser.c storage_winuser.c datapath_win.c datapath_winuser.c datapath_xplat.c)
+    set(SOURCES ${SOURCES} platform_winuser.c storage_winuser.c datapath_win.c datapath_winuser.c datapath_winrdma.c datapath_rdma_ringbuffer.c datapath_xplat.c)
     if(QUIC_UWP_BUILD OR
        QUIC_GAMECORE_BUILD OR
        ${SYSTEM_PROCESSOR} STREQUAL "arm" OR
@@ -68,6 +68,15 @@ endif()
 add_library(msquic_platform STATIC ${SOURCES})
 add_library(msquic::platform ALIAS msquic_platform)
 set_target_properties(msquic_platform PROPERTIES EXPORT_NAME platform)
+
+# RDMA references
+if ("${CX_PLATFORM}" STREQUAL "windows")
+    target_link_options(msquic_platform PRIVATE "$<$<CONFIG:Release>:/LTCG>")
+    target_include_directories(msquic_platform PRIVATE ${PROJECT_SOURCE_DIR}/Rdma/NetworkDirect/include)
+    target_include_directories(msquic_platform PRIVATE ${PROJECT_SOURCE_DIR}/Rdma/Mana)
+    target_link_libraries(msquic_platform PUBLIC ${PROJECT_SOURCE_DIR}/Rdma/NetworkDirect/lib/x64/ndutil.lib)
+endif()
+
 
 if("${CX_PLATFORM}" STREQUAL "windows")
     target_link_libraries(

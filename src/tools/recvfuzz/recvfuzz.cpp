@@ -1672,6 +1672,7 @@ void SetupAndFuzz() {
             0,
             &DatapathCallbacks,
             NULL,
+            NULL,
             WorkerPool,
             &InitConfig,
             &Datapath));

@@ -91,7 +91,10 @@ param (
     [switch]$DisableTest,
 
     [Parameter(Mandatory = $false)]
-    [switch]$InstallCoreNetCiDeps
+    [switch]$InstallCoreNetCiDeps,
+
+    [Parameter(Mandatory = $false)]
+    [switch]$InstallNetworkDirect
 )
 
 # Admin is required because a lot of things are installed to the local machine
@@ -126,6 +129,11 @@ if ($ForBuild) {
     $InstallNasm = $true
     $InstallJom = $true
     $InstallCoreNetCiDeps = $true; # For kernel signing certs
+
+    if (!$IsLinux && !$IsMacOS)
+    {
+        $InstallNetworkDirect = $true
+    }
 }
 
 if ($ForTest) {
@@ -149,6 +157,15 @@ if ($ForTest) {
         $InstallXdpDriver = $true;
         $InstallDuoNic = $true;
     }
+
+    if (!$IsLinux && !$IsMacOS)
+    {
+        $InstallNetworkDirect = $true
+    }
+
+    #$InstallCodeCoverage = $true # Ideally we'd enable this by default, but it
+                                  # hangs sometimes, so we only want to install
+                                  # for jobs that absoultely need it.
 }
 
 if ($InstallXdpDriver) {
@@ -553,6 +570,12 @@ function Install-ProcDump {
     }
 }
 
+function Install-NetworkDirect {
+    Write-Host "Install NetworkDirect"
+    Install-Package NetworkDirect  -ProviderName NuGet -Destination $RootDir\Rdma -ExcludeVersion -Force
+}
+
+
 # We remove OpenSSL path for kernel builds because it's not needed.
 if ($ForKernel) {
     git rm $RootDir/submodules/quictls
@@ -601,6 +624,7 @@ if ($InstallJOM) { Install-JOM }
 if ($InstallPerl) { Install-Perl }
 if ($InstallCodeCoverage) { Install-CodeCoverage }
 if ($InstallTestCertificates) { Install-TestCertificates }
+if ($InstallNetworkDirect) { Install-NetworkDirect }
 
 if ($IsLinux) {
     if ($InstallClog2Text) {

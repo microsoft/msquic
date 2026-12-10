@@ -11,6 +11,13 @@ Abstract:
 
 #include "platform_internal.h"
 
+//
+// RDMA is only implemented for the Windows user mode datapath.
+//
+#if defined(_WIN32) && !defined(_KERNEL_MODE)
+#define CXPLAT_RDMA_SUPPORTED 1
+#endif
+
 #ifdef QUIC_CLOG
 #include "datapath_xplat.c.clog.h"
 #endif
@@ -65,6 +72,7 @@ CxPlatDataPathInitialize(
     _In_ uint32_t ClientRecvContextLength,
     _In_opt_ const CXPLAT_UDP_DATAPATH_CALLBACKS* UdpCallbacks,
     _In_opt_ const CXPLAT_TCP_DATAPATH_CALLBACKS* TcpCallbacks,
+    _In_opt_ const CXPLAT_RDMA_DATAPATH_CALLBACKS* RdmaCallbacks,
     _In_ CXPLAT_WORKER_POOL* WorkerPool,
     _In_ CXPLAT_DATAPATH_INIT_CONFIG* InitConfig,
     _Out_ CXPLAT_DATAPATH** NewDataPath
@@ -98,6 +106,7 @@ CxPlatDataPathInitialize(
                 ClientRecvContextLength,
                 UdpCallbacks,
                 TcpCallbacks,
+                RdmaCallbacks,
                 WorkerPool,
                 InitConfig,
                 NewDataPath);
@@ -424,11 +433,27 @@ CxPlatRecvDataReturn(
     if (RecvDataChain == NULL) {
         return;
     }
-    CXPLAT_DBG_ASSERT(
-        RecvDataChain->DatapathType == CXPLAT_DATAPATH_TYPE_NORMAL ||
-        RecvDataChain->DatapathType == CXPLAT_DATAPATH_TYPE_RAW);
-    RecvDataChain->DatapathType == CXPLAT_DATAPATH_TYPE_NORMAL ?
-        RecvDataReturn(RecvDataChain) : RawRecvDataReturn(RecvDataChain);
+
+    switch (RecvDataChain->DatapathType)
+    {
+        case CXPLAT_DATAPATH_TYPE_NORMAL:
+        RecvDataReturn(RecvDataChain);
+        break;
+
+        case CXPLAT_DATAPATH_TYPE_RAW:
+        RawRecvDataReturn(RecvDataChain);
+        break;
+
+#ifdef CXPLAT_RDMA_SUPPORTED
+        case CXPLAT_DATAPATH_TYPE_RDMA:
+        RdmaRecvDataReturn(RecvDataChain);
+        break;
+#endif
+
+        default:
+        CXPLAT_DBG_ASSERT(FALSE);
+        break;
+    }
 }
 
 _IRQL_requires_max_(DISPATCH_LEVEL)
@@ -441,6 +466,13 @@ CxPlatSendDataAlloc(
 {
     CXPLAT_SEND_DATA* SendData = NULL;
     // TODO: fallback?
+#ifdef CXPLAT_RDMA_SUPPORTED
+    if (Socket->UseRdma) {
+        CXPLAT_DBG_ASSERT(Socket->Type == CXPLAT_SOCKET_RDMA || Socket->Type == CXPLAT_SOCKET_RDMA_SERVER);
+        Config->Route->DatapathType = CXPLAT_DATAPATH_TYPE_RDMA;
+        return RdmaSendDataAlloc(Socket, Config);
+    }
+#endif
     if (Config->Route->DatapathType == CXPLAT_DATAPATH_TYPE_RAW ||
         (Config->Route->DatapathType == CXPLAT_DATAPATH_TYPE_UNKNOWN &&
         Socket->RawSocketAvailable && !IS_LOOPBACK(Config->Route->RemoteAddress))) {
@@ -457,11 +489,27 @@ CxPlatSendDataFree(
     _In_ CXPLAT_SEND_DATA* SendData
     )
 {
-    CXPLAT_DBG_ASSERT(
-        DatapathType(SendData) == CXPLAT_DATAPATH_TYPE_NORMAL ||
-        DatapathType(SendData) == CXPLAT_DATAPATH_TYPE_RAW);
-    DatapathType(SendData) == CXPLAT_DATAPATH_TYPE_NORMAL ?
-    SendDataFree(SendData) : RawSendDataFree(SendData);
+
+    switch(DatapathType(SendData))
+    {
+        case CXPLAT_DATAPATH_TYPE_NORMAL:
+            SendDataFree(SendData);
+            break;
+
+        case CXPLAT_DATAPATH_TYPE_RAW:
+            RawSendDataFree(SendData);
+            break;
+
+#ifdef CXPLAT_RDMA_SUPPORTED
+        case CXPLAT_DATAPATH_TYPE_RDMA:
+            RdmaSendDataFree(SendData);
+            break;
+#endif
+
+        default:
+            CXPLAT_DBG_ASSERT(FALSE);
+            break;
+    }
 }
 
 _IRQL_requires_max_(DISPATCH_LEVEL)
@@ -471,13 +519,25 @@ CxPlatSendDataAllocBuffer(
     _In_ CXPLAT_SEND_DATA* SendData,
     _In_ uint16_t MaxBufferLength
     )
-{
-    CXPLAT_DBG_ASSERT(
-        DatapathType(SendData) == CXPLAT_DATAPATH_TYPE_NORMAL ||
-        DatapathType(SendData) == CXPLAT_DATAPATH_TYPE_RAW);
-    return
-        DatapathType(SendData) == CXPLAT_DATAPATH_TYPE_NORMAL ?
-        SendDataAllocBuffer(SendData, MaxBufferLength) : RawSendDataAllocBuffer(SendData, MaxBufferLength);
+{    
+    switch(DatapathType(SendData))
+    {
+        case CXPLAT_DATAPATH_TYPE_NORMAL:
+            return SendDataAllocBuffer(SendData, MaxBufferLength);
+
+        case CXPLAT_DATAPATH_TYPE_RAW:
+            return RawSendDataAllocBuffer(SendData, MaxBufferLength);
+
+#ifdef CXPLAT_RDMA_SUPPORTED
+        case CXPLAT_DATAPATH_TYPE_RDMA:
+            return RdmaSendDataAllocBuffer(SendData, MaxBufferLength);
+#endif
+
+        default:
+            CXPLAT_DBG_ASSERT(FALSE);
+            return NULL;
+            break;
+    }
 }
 
 _IRQL_requires_max_(DISPATCH_LEVEL)
@@ -486,25 +546,53 @@ CxPlatSendDataFreeBuffer(
     _In_ CXPLAT_SEND_DATA* SendData,
     _In_ QUIC_BUFFER* Buffer
     )
-{
-    CXPLAT_DBG_ASSERT(
-        DatapathType(SendData) == CXPLAT_DATAPATH_TYPE_NORMAL ||
-        DatapathType(SendData) == CXPLAT_DATAPATH_TYPE_RAW);
-    DatapathType(SendData) == CXPLAT_DATAPATH_TYPE_NORMAL ?
-    SendDataFreeBuffer(SendData, Buffer) : RawSendDataFreeBuffer(SendData, Buffer);
+{    
+    switch(DatapathType(SendData))
+    {
+        case CXPLAT_DATAPATH_TYPE_NORMAL:
+            SendDataFreeBuffer(SendData, Buffer);
+            break;
+
+        case CXPLAT_DATAPATH_TYPE_RAW:
+            RawSendDataFreeBuffer(SendData, Buffer);
+            break;
+
+#ifdef CXPLAT_RDMA_SUPPORTED
+        case CXPLAT_DATAPATH_TYPE_RDMA:
+            RdmaSendDataFreeBuffer(SendData, Buffer);
+            break;
+#endif
+
+        default:
+            CXPLAT_DBG_ASSERT(FALSE);
+            break;
+    }
 }
 
 _IRQL_requires_max_(DISPATCH_LEVEL)
 BOOLEAN
-CxPlatSendDataIsFull(
+CxPlatSendDataIsFull( 
     _In_ CXPLAT_SEND_DATA* SendData
     )
 {
-    CXPLAT_DBG_ASSERT(
-        DatapathType(SendData) == CXPLAT_DATAPATH_TYPE_NORMAL ||
-        DatapathType(SendData) == CXPLAT_DATAPATH_TYPE_RAW);
-    return DatapathType(SendData) == CXPLAT_DATAPATH_TYPE_NORMAL ?
-        SendDataIsFull(SendData) : RawSendDataIsFull(SendData);
+    switch(DatapathType(SendData))
+    {
+        case CXPLAT_DATAPATH_TYPE_NORMAL:
+            return SendDataIsFull(SendData);
+
+        case CXPLAT_DATAPATH_TYPE_RAW:
+            return RawSendDataIsFull(SendData);
+
+#ifdef CXPLAT_RDMA_SUPPORTED
+        case CXPLAT_DATAPATH_TYPE_RDMA:
+            return RdmaSendDataIsFull(SendData);
+#endif
+
+        default:
+            CXPLAT_DBG_ASSERT(FALSE);
+            return FALSE;
+            break;
+    }
 }
 
 _IRQL_requires_max_(DISPATCH_LEVEL)
@@ -515,12 +603,26 @@ CxPlatSocketSend(
     _In_ CXPLAT_SEND_DATA* SendData
     )
 {
-    if (DatapathType(SendData) == CXPLAT_DATAPATH_TYPE_NORMAL) {
-        SocketSend(Socket, Route, SendData);
-     } else {
-        CXPLAT_DBG_ASSERT(DatapathType(SendData) == CXPLAT_DATAPATH_TYPE_RAW);
-        RawSocketSend(CxPlatSocketToRaw(Socket), Route, SendData);
-     }
+    switch(DatapathType(SendData))
+    {
+        case CXPLAT_DATAPATH_TYPE_NORMAL:
+            SocketSend(Socket, Route, SendData);
+            break;
+
+        case CXPLAT_DATAPATH_TYPE_RAW:
+            RawSocketSend(CxPlatSocketToRaw(Socket), Route, SendData);
+            break;
+
+#ifdef CXPLAT_RDMA_SUPPORTED
+        case CXPLAT_DATAPATH_TYPE_RDMA:
+            RdmaSocketSend(Socket, Route, SendData);
+            break;
+#endif
+
+        default:
+            CXPLAT_DBG_ASSERT(FALSE);
+            break;
+    }
 }
 
 _IRQL_requires_max_(PASSIVE_LEVEL)
@@ -533,7 +635,11 @@ QuicCopyRouteInfo(
     if (SrcRoute->DatapathType == CXPLAT_DATAPATH_TYPE_RAW) {
         CxPlatCopyMemory(DstRoute, SrcRoute, (uint8_t*)&SrcRoute->State - (uint8_t*)SrcRoute);
         CxPlatUpdateRoute(DstRoute, SrcRoute);
-    } else if (SrcRoute->DatapathType == CXPLAT_DATAPATH_TYPE_NORMAL) {
+    } else if (SrcRoute->DatapathType == CXPLAT_DATAPATH_TYPE_NORMAL
+#ifdef CXPLAT_RDMA_SUPPORTED
+        || SrcRoute->DatapathType == CXPLAT_DATAPATH_TYPE_RDMA
+#endif
+        ) {
         *DstRoute = *SrcRoute;
     } else {
         CXPLAT_DBG_ASSERT(FALSE);
@@ -594,3 +700,100 @@ CxPlatResolveRoute(
     Route->State = RouteResolved;
     return QUIC_STATUS_SUCCESS;
 }
+
+
+// RDMA related platform functions
+
+#ifdef CXPLAT_RDMA_SUPPORTED
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+QUIC_STATUS
+CxPlatSocketCreateRdma(
+    _In_ CXPLAT_DATAPATH* Datapath,
+    _In_opt_ const QUIC_ADDR* LocalAddress,
+    _In_ const QUIC_ADDR* RemoteAddress,
+    _In_opt_ void* CallbackContext,
+    _In_ CXPLAT_RDMA_CONFIG* Config,
+    _Out_ CXPLAT_SOCKET** NewSocket
+    )
+{
+    QUIC_STATUS Status = QUIC_STATUS_SUCCESS;
+
+    Status =
+        SocketCreateRdma(
+            Datapath,
+            LocalAddress,
+            RemoteAddress,
+            CallbackContext,
+            Config,
+            NewSocket);
+    if (QUIC_FAILED(Status)) {
+        QuicTraceLogVerbose(
+            SockCreateFail,
+            "[sock] Failed to create socket, status:%d", Status);
+        goto Error;
+    }
+
+Error:
+    return Status;
+}
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+QUIC_STATUS
+CxPlatSocketCreateRdmaListener(
+    _In_ CXPLAT_DATAPATH* Datapath,
+    _In_opt_ const QUIC_ADDR* LocalAddress,
+    _In_opt_ void* RecvCallbackContext,
+    _In_ CXPLAT_RDMA_CONFIG* Config,
+    _Out_ CXPLAT_SOCKET** NewSocket
+    )
+{
+    return SocketCreateRdmaListener(
+        Datapath,
+        LocalAddress,
+        RecvCallbackContext,
+        Config,
+        NewSocket);
+}
+
+#else // CXPLAT_RDMA_SUPPORTED
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+QUIC_STATUS
+CxPlatSocketCreateRdma(
+    _In_ CXPLAT_DATAPATH* Datapath,
+    _In_opt_ const QUIC_ADDR* LocalAddress,
+    _In_ const QUIC_ADDR* RemoteAddress,
+    _In_opt_ void* CallbackContext,
+    _In_ CXPLAT_RDMA_CONFIG* Config,
+    _Out_ CXPLAT_SOCKET** NewSocket
+    )
+{
+    UNREFERENCED_PARAMETER(Datapath);
+    UNREFERENCED_PARAMETER(LocalAddress);
+    UNREFERENCED_PARAMETER(RemoteAddress);
+    UNREFERENCED_PARAMETER(CallbackContext);
+    UNREFERENCED_PARAMETER(Config);
+    *NewSocket = NULL;
+    return QUIC_STATUS_NOT_SUPPORTED;
+}
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+QUIC_STATUS
+CxPlatSocketCreateRdmaListener(
+    _In_ CXPLAT_DATAPATH* Datapath,
+    _In_opt_ const QUIC_ADDR* LocalAddress,
+    _In_opt_ void* RecvCallbackContext,
+    _In_ CXPLAT_RDMA_CONFIG* Config,
+    _Out_ CXPLAT_SOCKET** NewSocket
+    )
+{
+    UNREFERENCED_PARAMETER(Datapath);
+    UNREFERENCED_PARAMETER(LocalAddress);
+    UNREFERENCED_PARAMETER(RecvCallbackContext);
+    UNREFERENCED_PARAMETER(Config);
+    *NewSocket = NULL;
+    return QUIC_STATUS_NOT_SUPPORTED;
+}
+
+#endif // CXPLAT_RDMA_SUPPORTED

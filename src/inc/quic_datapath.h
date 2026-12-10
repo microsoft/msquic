@@ -265,6 +265,11 @@ typedef struct CXPLAT_RECV_DATA {
     uint8_t HopLimitTTL;
 
     //
+    // Receive Ring buffer offset for 
+    //
+    uint32_t RingBufferOffset;
+
+    //
     // Flags.
     //
     uint16_t Allocated : 1;          // Used for debugging. Set to FALSE on free.
@@ -436,6 +441,7 @@ typedef enum CXPLAT_DATAPATH_FEATURES {
     CXPLAT_DATAPATH_FEATURE_TTL                = 0x00000080,
     CXPLAT_DATAPATH_FEATURE_SEND_DSCP          = 0x00000100,
     CXPLAT_DATAPATH_FEATURE_RECV_DSCP          = 0x00000200,
+    CXPLAT_DATAPATH_FEATURE_RDMA               = 0x00000400,
 } CXPLAT_DATAPATH_FEATURES;
 
 DEFINE_ENUM_FLAG_OPERATORS(CXPLAT_DATAPATH_FEATURES)
@@ -453,6 +459,17 @@ typedef enum CXPLAT_SOCKET_FLAGS {
 DEFINE_ENUM_FLAG_OPERATORS(CXPLAT_SOCKET_FLAGS)
 
 //
+// RDMA Callback function pointers used by the datapath.
+//
+typedef struct CXPLAT_RDMA_DATAPATH_CALLBACKS {
+    CXPLAT_DATAPATH_ACCEPT_CALLBACK_HANDLER Accept;
+    CXPLAT_DATAPATH_CONNECT_CALLBACK_HANDLER Connect;
+    CXPLAT_DATAPATH_RECEIVE_CALLBACK_HANDLER Receive;
+    CXPLAT_DATAPATH_SEND_COMPLETE_CALLBACK_HANDLER SendComplete;
+
+} CXPLAT_RDMA_DATAPATH_CALLBACKS;
+
+//
 // Function pointer type for send complete callbacks.
 //
 typedef
@@ -468,6 +485,39 @@ void
 
 typedef CXPLAT_DATAPATH_SEND_COMPLETE *CXPLAT_DATAPATH_SEND_COMPLETE_HANDLER;
 
+
+// Function pointer type for datapath RDMA accept callbacks.
+// Any QUIC_FAILED status will reject the connection.
+// Do not call CxPlatSocketDelete from this callback, it will
+// crash.
+//
+typedef
+_IRQL_requires_max_(DISPATCH_LEVEL)
+_Function_class_(CXPLAT_RDMA_DATAPATH_ACCEPT_CALLBACK)
+QUIC_STATUS
+(CXPLAT_RDMA_DATAPATH_ACCEPT_CALLBACK)(
+    _In_ CXPLAT_SOCKET* Socket,
+    _In_ void* ListenerContext,
+    _Out_ void** AcceptClientContext
+    );
+
+typedef CXPLAT_RDMA_DATAPATH_ACCEPT_CALLBACK *CXPLAT_RDMA_DATAPATH_ACCEPT_CALLBACK_HANDLER;
+
+//
+// Function pointer type for datapath RDMA connect/disconnect callbacks.
+//
+typedef
+_IRQL_requires_max_(DISPATCH_LEVEL)
+_Function_class_(CXPLAT_RDMA_DATAPATH_RDMA_CONNECT_CALLBACK)
+void
+(CXPLAT_DATAPATH_RDMA_CONNECT_CALLBACK)(
+    _In_ CXPLAT_SOCKET* Socket,
+    _In_ void* Context,
+    _In_ BOOLEAN Connected
+    );
+
+typedef CXPLAT_DATAPATH_RDMA_CONNECT_CALLBACK *CXPLAT_DATAPATH_CONNECT_CALLBACK_HANDLER;
+
 typedef struct CXPLAT_XDP_MAP_CONFIG {
     uint32_t InterfaceIndex;
     QUIC_XDP_MAP_HANDLE MapHandle;
@@ -482,8 +532,14 @@ typedef struct CXPLAT_DATAPATH_INIT_CONFIG {
     BOOLEAN EnableDscpOnRecv;
 
     _Field_size_(XdpMapConfigCount)
-    const CXPLAT_XDP_MAP_CONFIG* XdpMapConfigs;
+        const CXPLAT_XDP_MAP_CONFIG* XdpMapConfigs;
     uint32_t XdpMapConfigCount;
+
+    //
+    // The local address of the RDMA adapter to open. Required (and only used)
+    // when RdmaCallbacks are passed to CxPlatDataPathInitialize.
+    //
+    const QUIC_ADDR* RdmaAdapterAddress;
 } CXPLAT_DATAPATH_INIT_CONFIG;
 
 //
@@ -495,6 +551,7 @@ CxPlatDataPathInitialize(
     _In_ uint32_t ClientRecvContextLength,
     _In_opt_ const CXPLAT_UDP_DATAPATH_CALLBACKS* UdpCallbacks,
     _In_opt_ const CXPLAT_TCP_DATAPATH_CALLBACKS* TcpCallbacks,
+    _In_opt_ const CXPLAT_RDMA_DATAPATH_CALLBACKS* RdmaCallbacks,
     _In_ CXPLAT_WORKER_POOL* WorkerPool,
     _In_ CXPLAT_DATAPATH_INIT_CONFIG* InitConfig,
     _Out_ CXPLAT_DATAPATH** NewDatapath
@@ -997,6 +1054,96 @@ _IRQL_requires_max_(PASSIVE_LEVEL)
 void
 CxPlatDataPathRssConfigFree(
     _In_ CXPLAT_RSS_CONFIG* RssConfig
+    );
+
+//
+// The following APIs are specific for RDMA Implementation
+//
+#define CXPLAT_RDMA_FLAG_SHARE_ENDPOINT     0x00000001   // Forces sharing of the address and port
+#define CXPLAT_RDMA_FLAG_SHARE_MR           0x00000002   // Forces sharing of the Memory Region
+#define CXPLAT_RDMA_FLAG_SHARE_CQ           0x00000004   // Indicates sharing of the Completion Queue
+#define CXPLAT_RDMA_FLAG_NO_MEMORY_WINDOW   0x00000008   // Indicates that memory window will not be used
+
+typedef struct CXPLAT_RDMA_CONFIG {
+    uint32_t Flags;                     // CXPLAT_RDMA_FLAG_*
+    uint32_t InterfaceIndex;            // 0 means any/all
+    uint16_t PartitionIndex;            // Client-only
+
+    //
+    // Memory related configuration
+    //
+    uint32_t SendRingBufferSize;        // Send Memory Buffer Size
+    uint32_t RecvRingBufferSize;        // Receive Memory Buffer Size
+
+    //
+    // Completion Queue related configuration
+    //
+    unsigned short ProcessorGroup;      // Processor group number for the requested affinity
+    uint64_t Affinity;                 // A bitmap that specifies the processor affinity on which notifications should be processed
+
+    //
+    // I/O related configuration
+    //
+    unsigned long PostReceiveCount;         // Number of receive requests to post for the queue pair
+
+
+#ifdef QUIC_COMPARTMENT_ID
+    QUIC_COMPARTMENT_ID CompartmentId;  // optional
+#endif
+
+    // used for De-multiplexing
+    uint8_t CibirIdLength;              // CIBIR ID length. Value of 0 indicates CIBIR isn't used
+    uint8_t CibirIdOffsetSrc;           // CIBIR ID offset in source CID
+    uint8_t CibirIdOffsetDst;           // CIBIR ID offset in destination CID
+    uint8_t CibirId[6];                 // CIBIR ID data
+} CXPLAT_RDMA_CONFIG;
+
+//
+// Creates a RDMA socket for the given (optional) local address and (required)
+// remote address.
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+QUIC_STATUS
+CxPlatSocketCreateRdma(
+    _In_ CXPLAT_DATAPATH* Datapath,
+    _In_opt_ const QUIC_ADDR* LocalAddress,
+    _In_ const QUIC_ADDR* RemoteAddress,
+    _In_opt_ void* CallbackContext,
+    _In_ CXPLAT_RDMA_CONFIG* Config,
+    _Out_ CXPLAT_SOCKET** Socket
+    );
+
+//
+// Creates a RDMA listener socket for the given (optional) local address. This
+// function immediately registers for accept upcalls from the layer below.
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+QUIC_STATUS
+CxPlatSocketCreateRdmaListener(
+    _In_ CXPLAT_DATAPATH* Datapath,
+    _In_opt_ const QUIC_ADDR* LocalAddress,
+    _In_opt_ void* RecvCallbackContext,
+    _In_ CXPLAT_RDMA_CONFIG* Config,
+    _Out_ CXPLAT_SOCKET** Socket
+    );
+
+//
+// Creates an RDMA  Initialization context
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+QUIC_STATUS
+CxPlatRdmaAdapterInitialize(
+    _In_ const QUIC_ADDR*           LocalAddress,
+    _Out_ void**                    Adapter           
+    );
+
+//
+// Cleanup an RDMA context
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+void
+CxPlatRdmaAdapterRelease(
+    _In_ void* Adapter  
     );
 
 #if defined(__cplusplus)

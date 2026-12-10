@@ -51,6 +51,11 @@ typedef struct CXPLAT_DATAPATH_COMMON {
     CXPLAT_TCP_DATAPATH_CALLBACKS TcpHandlers;
 
     //
+    // The RDMA callback function pointers.
+    //
+    CXPLAT_RDMA_DATAPATH_CALLBACKS RdmaHandlers;
+
+    //
     // The Worker WorkerPool
     //
     CXPLAT_WORKER_POOL* WorkerPool;
@@ -118,13 +123,17 @@ typedef enum CXPLAT_DATAPATH_TYPE {
     CXPLAT_DATAPATH_TYPE_UNKNOWN = 0,
     CXPLAT_DATAPATH_TYPE_NORMAL,
     CXPLAT_DATAPATH_TYPE_RAW, // currently raw == xdp
+    CXPLAT_DATAPATH_TYPE_RDMA,
 } CXPLAT_DATAPATH_TYPE;
 
 typedef enum CXPLAT_SOCKET_TYPE {
     CXPLAT_SOCKET_UDP             = 0,
     CXPLAT_SOCKET_TCP_LISTENER    = 1,
     CXPLAT_SOCKET_TCP             = 2,
-    CXPLAT_SOCKET_TCP_SERVER      = 3
+    CXPLAT_SOCKET_TCP_SERVER      = 3,
+    CXPLAT_SOCKET_RDMA_LISTENER   = 4,
+    CXPLAT_SOCKET_RDMA            = 5,
+    CXPLAT_SOCKET_RDMA_SERVER     = 6,
 } CXPLAT_SOCKET_TYPE;
 
 #define DatapathType(SendData) ((CXPLAT_SEND_DATA_COMMON*)(SendData))->DatapathType
@@ -396,6 +405,17 @@ typedef struct QUIC_CACHEALIGN CXPLAT_DATAPATH_PROC {
     //
     CXPLAT_POOL_EX RecvDatagramPool;
 
+    //
+    // Pool of send contexts to be shared by all RDMA sockets on this core.
+    //
+    CXPLAT_POOL RdmaSendDataPool;
+
+    //
+    // Pool of receive datagram contexts for RDMA connections and SGEs to be
+    // shared by all sockets on this core.
+    //
+    CXPLAT_POOL_EX RecvRdmaDatagramPool;
+
 } CXPLAT_DATAPATH_PARTITION;
 
 //
@@ -413,6 +433,12 @@ typedef struct QUIC_CACHEALIGN CXPLAT_SOCKET_PROC {
     CXPLAT_SQE IoSqe;
 
     //
+    // Submission queue event for RDMA notify disconnect
+    //
+    CXPLAT_SQE DisconnectIoSqe;
+
+    //
+    //
     // The datapath per-processor context.
     //
     CXPLAT_DATAPATH_PARTITION* DatapathProc;
@@ -426,6 +452,11 @@ typedef struct QUIC_CACHEALIGN CXPLAT_SOCKET_PROC {
     // Socket handle to the networking stack.
     //
     SOCKET Socket;
+
+    //
+    // Overlapped File Handle for RDMA Connection/Listener
+    //
+    HANDLE RdmaSocket;
 
     //
     // Rundown for synchronizing upcalls to the app and downcalls on the Socket.
@@ -455,7 +486,7 @@ typedef struct QUIC_CACHEALIGN CXPLAT_SOCKET_PROC {
 
     union {
     //
-    // TCP Listener socket data
+    // TCP/RDMA Listener socket data
     //
     struct {
     CXPLAT_SOCKET* AcceptSocket;
@@ -511,6 +542,18 @@ typedef struct CXPLAT_DATAPATH {
     uint32_t RecvPayloadOffset;
 
     //
+    // The size of each receive datagram array element, including client context,
+    // internal context, and padding.
+    //
+    uint32_t RdmaDatagramStride;
+
+    //
+    // The offset of the receive payload buffer from the start of the receive
+    // context.
+    //
+    uint32_t RecvRdmaPayloadContext;
+
+    //
     // The number of processors.
     //
     uint16_t PartitionCount;
@@ -527,6 +570,13 @@ typedef struct CXPLAT_DATAPATH {
     uint8_t Freed : 1;
 
     uint8_t ReserveAuxTcpSockForQtip : 1;
+
+    uint8_t UseRdma : 1;  
+
+    //
+    // RDMA Adapter context
+    //
+    void *RdmaAdapter;
 
     //
     // Per-processor completion contexts.
@@ -559,7 +609,7 @@ typedef struct CXPLAT_SOCKET {
     //
     // Socket type.
     //
-    uint8_t Type : 2; // CXPLAT_SOCKET_TYPE
+    uint8_t Type : 3; // CXPLAT_SOCKET_TYPE
 
     //
     // Flag indicates the socket has more than one socket, affinitized to all
@@ -600,11 +650,21 @@ typedef struct CXPLAT_SOCKET {
     uint8_t Uninitialized;
     uint8_t Freed;
 
+
+    uint8_t UseRdma : 1;                 // Quic over RDMA
+
+
+    //
+    // RDMA Context
+    // For a client or server endpoint, this would point to RDMA_CONNECTION
+    // For a listener endpoint, this would point to RDMA_LISTENER
+    //
+    void* RdmaContext;
+
     //
     // Per-processor socket contexts.
     //
     CXPLAT_SOCKET_PROC PerProcSockets[0];
-
 } CXPLAT_SOCKET;
 
 #elif defined(CX_PLATFORM_LINUX) || defined(CX_PLATFORM_DARWIN)
@@ -706,6 +766,34 @@ CxPlatConvertFromMappedV6(
                                IN4_IS_ADDR_LOOPBACK(&Address.Ipv4.sin_addr)) ||                \
                               (Address.si_family == QUIC_ADDRESS_FAMILY_INET6 &&               \
                                IN6_IS_ADDR_LOOPBACK(&Address.Ipv6.sin6_addr)))
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+void
+CxPlatStartDatapathIo(
+    _In_ CXPLAT_SOCKET_PROC* SocketProc,
+    _Inout_ CXPLAT_SQE* Sqe,
+    _In_ CXPLAT_EVENT_COMPLETION Completion
+    );
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+void
+CxPlatCancelDatapathIo(
+    _In_ CXPLAT_SOCKET_PROC* SocketProc
+    );
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+QUIC_STATUS
+CxPlatSocketEnqueueSqe(
+    _In_ CXPLAT_SOCKET_PROC* SocketProc,
+    _In_ CXPLAT_SQE* Sqe,
+    _In_ uint32_t NumBytes
+    );
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+void
+CxPlatSocketContextRelease(
+    _In_ CXPLAT_SOCKET_PROC* SocketProc
+    );
 
 #endif // _WIN32
 
@@ -1069,7 +1157,7 @@ SocketCreateTcp(
     _In_opt_ void* CallbackContext,
     _Out_ CXPLAT_SOCKET** Socket
     );
-
+    
 _IRQL_requires_max_(PASSIVE_LEVEL)
 QUIC_STATUS
 SocketCreateTcpListener(
@@ -1091,6 +1179,7 @@ DataPathInitialize(
     _In_ uint32_t ClientRecvDataLength,
     _In_opt_ const CXPLAT_UDP_DATAPATH_CALLBACKS* UdpCallbacks,
     _In_opt_ const CXPLAT_TCP_DATAPATH_CALLBACKS* TcpCallbacks,
+    _In_opt_ const CXPLAT_RDMA_DATAPATH_CALLBACKS* RdmaCallbacks,
     _In_ CXPLAT_WORKER_POOL* WorkerPool,
     _In_ CXPLAT_DATAPATH_INIT_CONFIG* InitConfig,
     _Out_ CXPLAT_DATAPATH** NewDatapath
@@ -1141,6 +1230,20 @@ SendDataFree(
     _In_ CXPLAT_SEND_DATA* SendData
     );
 
+void
+RdmaSendDataFree(
+    _In_ CXPLAT_SEND_DATA* SendData
+    );
+
+
+_IRQL_requires_max_(DISPATCH_LEVEL)
+_Success_(return != NULL)
+CXPLAT_SEND_DATA*
+RdmaSendDataAlloc(
+    _In_ CXPLAT_SOCKET* Socket,
+    _Inout_ CXPLAT_SEND_CONFIG* Config
+    );
+
 _IRQL_requires_max_(DISPATCH_LEVEL)
 _Success_(return != NULL)
 QUIC_BUFFER*
@@ -1155,10 +1258,31 @@ SendDataFreeBuffer(
     _In_ CXPLAT_SEND_DATA* SendData,
     _In_ QUIC_BUFFER* Buffer
     );
+    
+_IRQL_requires_max_(DISPATCH_LEVEL)
+_Success_(return != NULL)
+QUIC_BUFFER*
+RdmaSendDataAllocBuffer(
+    _In_ CXPLAT_SEND_DATA* SendData,
+    _In_ uint16_t MaxBufferLength
+    );
+    
+_IRQL_requires_max_(DISPATCH_LEVEL)
+void
+RdmaSendDataFreeBuffer(
+    _In_ CXPLAT_SEND_DATA* SendData,
+    _In_ QUIC_BUFFER* Buffer
+    );
 
 _IRQL_requires_max_(DISPATCH_LEVEL)
 BOOLEAN
 SendDataIsFull(
+    _In_ CXPLAT_SEND_DATA* SendData
+    );
+
+_IRQL_requires_max_(DISPATCH_LEVEL)
+BOOLEAN
+RdmaSendDataIsFull(
     _In_ CXPLAT_SEND_DATA* SendData
     );
 
@@ -1170,6 +1294,14 @@ SocketSend(
     _In_ CXPLAT_SEND_DATA* SendData
     );
 
+_IRQL_requires_max_(DISPATCH_LEVEL)
+void
+SocketRdmaSend(
+    _In_ CXPLAT_SOCKET* Socket,
+    _In_ const CXPLAT_ROUTE* Route,
+    _In_ CXPLAT_SEND_DATA* SendData
+    );
+    
 CXPLAT_SOCKET*
 CxPlatRawToSocket(
     _In_ CXPLAT_SOCKET_RAW* Socket
@@ -1294,6 +1426,12 @@ RawRecvDataReturn(
     );
 
 _IRQL_requires_max_(DISPATCH_LEVEL)
+void
+RdmaRecvDataReturn(
+    _In_ CXPLAT_RECV_DATA* RecvDataChain
+    );
+
+_IRQL_requires_max_(DISPATCH_LEVEL)
 _Success_(return != NULL)
 CXPLAT_SEND_DATA*
 RawSendDataAlloc(
@@ -1358,6 +1496,76 @@ void
 RawUpdateRoute(
     _Inout_ CXPLAT_ROUTE* DstRoute,
     _In_ CXPLAT_ROUTE* SrcRoute
+    );
+
+//
+// RDMA related functions
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+QUIC_STATUS
+SocketCreateRdma(
+    _In_ CXPLAT_DATAPATH* Datapath,
+    _In_opt_ const QUIC_ADDR* LocalAddress,
+    _In_ const QUIC_ADDR* RemoteAddress,
+    _In_opt_ void* CallbackContext,
+    _In_ CXPLAT_RDMA_CONFIG* Config,
+    _Out_ CXPLAT_SOCKET** NewSocket
+    );
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+QUIC_STATUS
+SocketCreateRdmaListener(
+    _In_ CXPLAT_DATAPATH* Datapath,
+    _In_opt_ const QUIC_ADDR* LocalAddress,
+    _In_opt_ void* RecvCallbackContext,
+    _In_ CXPLAT_RDMA_CONFIG* Config,
+    _Out_ CXPLAT_SOCKET** NewSocket
+    );
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+QUIC_STATUS
+SocketStartRdmaListener(
+    _Out_ CXPLAT_SOCKET* Socket
+    );
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+QUIC_STATUS
+SocketConnectRdma(
+    _Out_ CXPLAT_SOCKET* Socket
+    );
+
+QUIC_STATUS
+RdmaSocketSend(
+    _In_ CXPLAT_SOCKET* Socket,
+    _In_ const CXPLAT_ROUTE* Route,
+    _In_ CXPLAT_SEND_DATA* SendData
+    );
+
+_IRQL_requires_max_(DISPATCH_LEVEL)
+void
+CxPlatRdmaSocketDelete(
+    _In_ CXPLAT_SOCKET* Socket
+    );
+
+_IRQL_requires_max_(DISPATCH_LEVEL)
+void
+CxPlatCreateRdmaRecvPool(
+    _In_ CXPLAT_DATAPATH* Datapath,
+    _In_ uint32_t ClientRecvDataLength,
+    _In_ uint16_t Index
+    );
+
+_IRQL_requires_max_(DISPATCH_LEVEL)
+void
+CxPlatCreateRdmaSendPool(
+    _In_ CXPLAT_DATAPATH* Datapath,
+    _In_ uint16_t Index
+    );
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+void
+CxPlatProcessorContextRelease(
+    _In_ CXPLAT_DATAPATH_PARTITION* DatapathProc
     );
 
 #endif // CX_PLATFORM_LINUX || _WIN32

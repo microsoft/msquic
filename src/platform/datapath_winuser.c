@@ -281,6 +281,7 @@ CxPlatSocketContextRelease(
     _In_ CXPLAT_SOCKET_PROC* SocketProc
     );
 
+_IRQL_requires_max_(PASSIVE_LEVEL)
 VOID
 CxPlatStartDatapathIo(
     _In_ CXPLAT_SOCKET_PROC* SocketProc,
@@ -293,6 +294,7 @@ CxPlatStartDatapathIo(
     CxPlatRefIncrement(&SocketProc->RefCount);
 }
 
+_IRQL_requires_max_(PASSIVE_LEVEL)
 VOID
 CxPlatCancelDatapathIo(
     _In_ CXPLAT_SOCKET_PROC* SocketProc
@@ -603,6 +605,7 @@ DataPathInitialize(
     _In_ uint32_t ClientRecvDataLength,
     _In_opt_ const CXPLAT_UDP_DATAPATH_CALLBACKS* UdpCallbacks,
     _In_opt_ const CXPLAT_TCP_DATAPATH_CALLBACKS* TcpCallbacks,
+    _In_opt_ const CXPLAT_RDMA_DATAPATH_CALLBACKS* RdmaCallbacks,
     _In_ CXPLAT_WORKER_POOL* WorkerPool,
     _In_ CXPLAT_DATAPATH_INIT_CONFIG* InitConfig,
     _Out_ CXPLAT_DATAPATH** NewDatapath
@@ -630,6 +633,17 @@ DataPathInitialize(
             return QUIC_STATUS_INVALID_PARAMETER;
         }
     }
+
+    if (RdmaCallbacks != NULL) {
+        if (RdmaCallbacks->Accept == NULL ||
+            RdmaCallbacks->Connect == NULL ||
+            RdmaCallbacks->Receive == NULL ||
+            RdmaCallbacks->SendComplete == NULL ||
+            InitConfig == NULL || InitConfig->RdmaAdapterAddress == NULL) {
+            return QUIC_STATUS_INVALID_PARAMETER;
+        }
+    }
+
     if (WorkerPool == NULL) {
         return QUIC_STATUS_INVALID_PARAMETER;
     }
@@ -665,6 +679,9 @@ DataPathInitialize(
     if (TcpCallbacks) {
         Datapath->TcpHandlers = *TcpCallbacks;
     }
+    if (RdmaCallbacks) {
+        Datapath->RdmaHandlers = *RdmaCallbacks;
+    }
     Datapath->WorkerPool = WorkerPool;
 
     Datapath->PartitionCount = (uint16_t)CxPlatWorkerPoolGetCount(WorkerPool);
@@ -674,6 +691,26 @@ DataPathInitialize(
     Status = CxPlatDataPathQuerySockoptSupport(Datapath, InitConfig);
     if (QUIC_FAILED(Status)) {
         goto Error;
+    }
+
+    //
+    // Initialize RDMA adapter
+    //
+    Datapath->UseRdma = RdmaCallbacks != NULL;
+    if (Datapath->UseRdma)
+    {
+        Status = CxPlatRdmaAdapterInitialize(InitConfig->RdmaAdapterAddress, &Datapath->RdmaAdapter);
+        if (QUIC_FAILED(Status)) {
+            QuicTraceLogError(
+                RdmaAdapterInitFailed,
+                "[Datapath][%p] RdmaAdapterInitFailed, 0x%x",
+                Datapath,
+                Status);
+
+            goto Error;
+        }
+
+        Datapath->Features |= CXPLAT_DATAPATH_FEATURE_RDMA;
     }
 
     //
@@ -753,6 +790,12 @@ DataPathInitialize(
             Datapath->WorkerPool,
             &Datapath->Partitions[i].RecvDatagramPool,
             i);
+
+        if (Datapath->UseRdma)
+        {
+            CxPlatCreateRdmaSendPool(Datapath, i);
+            CxPlatCreateRdmaRecvPool(Datapath, ClientRecvDataLength, i);
+        }
     }
 
     CXPLAT_FRE_ASSERT(CxPlatWorkerPoolAddRef(WorkerPool, CXPLAT_WORKER_POOL_REF_WINSOCK));
@@ -787,6 +830,11 @@ CxPlatDataPathRelease(
             WinUserDataPathReleased,
             "[data][%p] Datapath Freed",
             Datapath);
+
+        if (Datapath->RdmaAdapter) {
+            CxPlatRdmaAdapterRelease(Datapath->RdmaAdapter);
+        }
+
         CXPLAT_FREE(Datapath, QUIC_POOL_DATAPATH);
     }
 }
@@ -809,6 +857,11 @@ CxPlatProcessorContextRelease(
         CxPlatPoolUninitialize(&DatapathProc->LargeSendBufferPool);
         CxPlatRemoveDynamicPoolAllocator(&DatapathProc->RecvDatagramPool);
         CxPlatPoolUninitialize(&DatapathProc->RecvDatagramPool.Base);
+        if (DatapathProc->Datapath->UseRdma) {
+            CxPlatPoolUninitialize(&DatapathProc->RdmaSendDataPool);
+            CxPlatRemoveDynamicPoolAllocator(&DatapathProc->RecvRdmaDatagramPool);
+            CxPlatPoolUninitialize(&DatapathProc->RecvRdmaDatagramPool.Base);
+        }
         CxPlatDataPathRelease(DatapathProc->Datapath);
     }
 }
@@ -1220,6 +1273,7 @@ Exit:
     return Status;
 }
 
+_IRQL_requires_max_(PASSIVE_LEVEL)
 QUIC_STATUS
 CxPlatSocketEnqueueSqe(
     _In_ CXPLAT_SOCKET_PROC* SocketProc,
@@ -2510,7 +2564,13 @@ SocketDelete(
         // (or already cleaned up). Just release the socket directly.
         //
         CxPlatSocketRelease(Socket);
-    } else {
+    }
+    else if (Socket->UseRdma)
+    {
+        CxPlatRdmaSocketDelete(Socket);
+    }
+    else
+    {
         const uint16_t SocketCount =
             Socket->NumPerProcessorSockets ? (uint16_t)CxPlatProcCount() : 1;
         for (uint16_t i = 0; i < SocketCount; ++i) {
@@ -2525,7 +2585,8 @@ CxPlatSocketRelease(
     _In_ CXPLAT_SOCKET* Socket
     )
 {
-    if (CxPlatRefDecrement(&Socket->RefCount)) {
+    if (CxPlatRefDecrement(&Socket->RefCount))
+    {
         QuicTraceLogVerbose(
             DatapathShutDownComplete,
             "[data][%p] Shut down (complete)",
@@ -2593,6 +2654,7 @@ CxPlatSocketContextUninitialize(
                 "closesocket");
         }
         CxPlatSocketContextRelease(SocketProc);
+        
         return;
     }
 
@@ -3567,6 +3629,7 @@ CxPlatDataPathRecvComplete(
 }
 
 void
+
 CxPlatDataPathSocketProcessReceive(
     _In_ DATAPATH_RX_IO_BLOCK* IoBlock,
     _In_ uint16_t BytesTransferred,
