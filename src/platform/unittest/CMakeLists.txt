@@ -12,13 +12,24 @@ set(SOURCES
     TlsTest.cpp
 )
 
+if("${CX_PLATFORM}" STREQUAL "windows" AND
+   NOT QUIC_UWP_BUILD AND
+   NOT QUIC_GAMECORE_BUILD AND
+   NOT ${SYSTEM_PROCESSOR} STREQUAL "arm" AND
+   NOT ${SYSTEM_PROCESSOR} STREQUAL "arm64" AND
+   NOT ${SYSTEM_PROCESSOR} STREQUAL "arm64ec")
+    list(APPEND SOURCES RawDataPathParseTest.cpp)
+endif()
+
 if(QUIC_TLS_LIB STREQUAL "openssl")
     list(APPEND SOURCES TlsOpenSslTest.cpp)
 endif()
 
 add_executable(msquicplatformtest ${SOURCES})
 
-target_include_directories(msquicplatformtest PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
+target_include_directories(msquicplatformtest PRIVATE
+    ${PROJECT_SOURCE_DIR}/src/core
+    ${PROJECT_SOURCE_DIR}/src/platform)
 
 set_property(TARGET msquicplatformtest PROPERTY FOLDER "${QUIC_FOLDER_PREFIX}tests")
 set_property(TARGET msquicplatformtest APPEND PROPERTY BUILD_RPATH "$ORIGIN")
