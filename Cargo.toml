@@ -106,6 +106,6 @@ bindgen = { version = "0.73", optional = true }
 [dependencies]
 bitflags = "2.9"
 libc = "0.2"
-c-types = "6.0"
+c-types = "7.0"
 dtor = "1.0"
 socket2 = "0.6"
