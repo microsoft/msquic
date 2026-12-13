@@ -221,7 +221,7 @@ QuicMainStart(
     }
 
     TryGetValue(argc, argv, "affinitize", &PerfDefaultAffinitizeThreads);
-    if (PerfDefaultHighPriority) {
+    if (PerfDefaultAffinitizeThreads) {
         Config->Flags |= QUIC_GLOBAL_EXECUTION_CONFIG_FLAG_AFFINITIZE;
         SetConfig = true;
     }
