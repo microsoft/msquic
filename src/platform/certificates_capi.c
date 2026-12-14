@@ -29,7 +29,7 @@ Environment:
 
 #define CXPLAT_CERT_CREATION_EVENT_NAME                 L"MsQuicCertEvent"
 #define CXPLAT_CERT_CREATION_EVENT_WAIT                 10000
-#define CXPLAT_CERTIFICATE_TEST_FRIENDLY_NAME           L"MsQuicTestCert2"
+#define CXPLAT_CERTIFICATE_TEST_FRIENDLY_NAME           L"MsQuicTestCert3"
 #define CXPLAT_CERTIFICATE_TEST_CLIENT_FRIENDLY_NAME    L"MsQuicTestClientCert"
 #define CXPLAT_KEY_CONTAINER_NAME                       L"MsQuicSelfSignKey2"
 #define CXPLAT_KEY_SIZE                                 2048

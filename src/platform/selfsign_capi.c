@@ -24,7 +24,7 @@ Abstract:
 
 #define CXPLAT_CERT_CREATION_EVENT_NAME                 L"MsQuicCertEvent"
 #define CXPLAT_CERT_CREATION_EVENT_WAIT                 10000
-#define CXPLAT_CERTIFICATE_TEST_FRIENDLY_NAME           L"MsQuicTestCert2"
+#define CXPLAT_CERTIFICATE_TEST_FRIENDLY_NAME           L"MsQuicTestCert3"
 #define CXPLAT_CERTIFICATE_TEST_CLIENT_FRIENDLY_NAME    L"MsQuicTestClientCert"
 #define CXPLAT_KEY_CONTAINER_NAME                       L"MsQuicSelfSignKey2"
 #define CXPLAT_KEY_SIZE                                 2048
@@ -265,12 +265,12 @@ CreateSubjAltNameExtension(
 
     ZeroMemory(CertExtension, sizeof(*CertExtension));
     CertExtension->fCritical = FALSE;
-    CertExtension->pszObjId = szOID_SUBJECT_ALT_NAME;
+    CertExtension->pszObjId = szOID_SUBJECT_ALT_NAME2;
 
     HRESULT hr =
         AllocateAndEncodeObject(
             &CertExtension->Value,
-            szOID_SUBJECT_ALT_NAME,
+            X509_ALTERNATE_NAME,
             &NameInfo);
     if (FAILED(hr)) {
         QuicTraceEvent(

@@ -470,7 +470,10 @@ static void TestEchResumption()
     MsQuicSettings Settings;
     Settings.SetServerResumptionLevel(QUIC_SERVER_RESUME_AND_ZERORTT);
     MsQuicConfiguration Server(Registration, Alpn, Settings, ServerSelfSignedCredConfig);
-    MsQuicConfiguration Client(Registration, Alpn, MsQuicCredentialConfig());
+    MsQuicCredentialConfig ClientCred(
+        QUIC_CREDENTIAL_FLAG_CLIENT | QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION |
+        QUIC_CREDENTIAL_FLAG_DEFER_CERTIFICATE_VALIDATION | QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED);
+    MsQuicConfiguration Client(Registration, Alpn, ClientCred);
     TEST_TRUE(Server.IsValid());
     TEST_TRUE(Client.IsValid());
     TEST_QUIC_SUCCEEDED(MsQuic->SetParam(Server, QUIC_PARAM_CONFIGURATION_ECH_KEYS, sizeof(TestEchKeys) - 1, TestEchKeys));
@@ -487,6 +490,17 @@ static void TestEchResumption()
     TEST_QUIC_SUCCEEDED(First.SetRemoteAddr(Address));
     TEST_QUIC_SUCCEEDED(First.Start(Client, Address.GetFamily(), "localhost", Address.GetPort()));
     TEST_TRUE(First.ResumptionTicketReceivedEvent.WaitTimeout(TestWaitTimeout));
+
+    // The cover name is unchanged. A different inner name must trigger a full
+    // handshake, even though the application accepts the new certificate.
+    MsQuicConnection DifferentName(Registration);
+    TEST_QUIC_SUCCEEDED(DifferentName.SetRemoteAddr(Address));
+    TEST_QUIC_SUCCEEDED(DifferentName.SetResumptionTicket(First.ResumptionTicket, First.ResumptionTicketLength));
+    TEST_QUIC_SUCCEEDED(DifferentName.Start(Client, Address.GetFamily(), "other.invalid", Address.GetPort()));
+    TEST_TRUE(DifferentName.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
+    TEST_TRUE(DifferentName.HandshakeComplete);
+    TEST_FALSE(DifferentName.HandshakeResumed);
+
     QUIC_TLS_SECRETS Secrets = {};
     MsQuicConnection Second(Registration);
     TEST_QUIC_SUCCEEDED(Second.SetParam(QUIC_PARAM_CONN_TLS_SECRETS, sizeof(Secrets), &Secrets));
