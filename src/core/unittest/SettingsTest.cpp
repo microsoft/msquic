@@ -307,6 +307,42 @@ TEST(SettingsTest, InheritConfiguredMinimumMtu)
     }
 }
 
+TEST(SettingsTest, RefreshInheritedMtuBounds)
+{
+    QUIC_SETTINGS_INTERNAL Global = {};
+    QuicSettingsSetDefault(&Global);
+    Global.IsSet.MinimumMtu = TRUE;
+    Global.MinimumMtu = 1228;
+    QUIC_SETTINGS_INTERNAL Config = {};
+    Config.IsSet.MaximumMtu = TRUE;
+    Config.MaximumMtu = 1300;
+    QuicSettingsCopy(&Config, &Global);
+    ASSERT_EQ(1228, Config.MinimumMtu);
+
+    // A settings reload must not keep an old tunnel MTU when the new
+    // global minimum cannot fit under the local maximum.
+    Global.MinimumMtu = 1360;
+    QuicSettingsCopy(&Config, &Global);
+    EXPECT_EQ(1248, Config.MinimumMtu);
+    EXPECT_FALSE(Config.MinimumMtuInherited);
+    QUIC_SETTINGS_INTERNAL Connection = {};
+    ASSERT_TRUE(QuicSettingApply(&Connection, FALSE, TRUE, &Config));
+    EXPECT_EQ(1248, Connection.MinimumMtu);
+
+    Global.MinimumMtu = Config.MaximumMtu;
+    QuicSettingsCopy(&Config, &Global);
+    EXPECT_EQ(1300, Config.MinimumMtu);
+    EXPECT_TRUE(Config.MinimumMtuInherited);
+
+    QUIC_SETTINGS_INTERNAL Fixed = {};
+    QuicSettingsSetDefault(&Fixed);
+    Fixed.IsSet.MinimumMtu = TRUE;
+    Fixed.MinimumMtu = 1300;
+    Global.MaximumMtu = 1300;
+    QuicSettingsCopy(&Fixed, &Global);
+    EXPECT_EQ(1300, Fixed.MaximumMtu);
+}
+
 TEST(SettingsTest, StreamRecvWindowDefaultSetsIndividualLimits)
 {
     QUIC_SETTINGS_INTERNAL Source;

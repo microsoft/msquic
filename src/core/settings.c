@@ -288,13 +288,18 @@ QuicSettingsCopy(
         }
     }
 
-    if (!Destination->IsSet.MinimumMtu &&
-        (!Destination->IsSet.MaximumMtu || Source->MinimumMtu <= Destination->MaximumMtu)) {
-        Destination->MinimumMtu = Source->MinimumMtu;
-        Destination->MinimumMtuInherited = Source->IsSet.MinimumMtu || Source->MinimumMtuInherited;
+    if (!Destination->IsSet.MinimumMtu) {
+        if (!Destination->IsSet.MaximumMtu || Source->MinimumMtu <= Destination->MaximumMtu) {
+            Destination->MinimumMtu = Source->MinimumMtu;
+            Destination->MinimumMtuInherited = Source->IsSet.MinimumMtu || Source->MinimumMtuInherited;
+        } else {
+            // A new parent minimum can invalidate an earlier inherited value.
+            Destination->MinimumMtu = QUIC_DPLPMTUD_MIN_MTU;
+            Destination->MinimumMtuInherited = FALSE;
+        }
     }
     if (!Destination->IsSet.MaximumMtu &&
-        (!Destination->IsSet.MinimumMtu || Source->MaximumMtu > Destination->MinimumMtu)) {
+        (!Destination->IsSet.MinimumMtu || Source->MaximumMtu >= Destination->MinimumMtu)) {
         Destination->MaximumMtu = Source->MaximumMtu;
     }
 
