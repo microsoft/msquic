@@ -6,7 +6,7 @@
 --*/
 
 #define _CRT_SECURE_NO_WARNINGS 1
-#ifdef QUIC_TEST_OPENSSL_FLAGS
+#ifdef QUIC_TEST_OPENSSL_SESSION
 #include <memory>
 #include <openssl/pem.h>
 #include <openssl/ssl.h>
@@ -1290,7 +1290,7 @@ TEST_F(TlsTest, HandshakeParallel)
 }
 
 #ifndef QUIC_DISABLE_0RTT_TESTS
-#ifdef QUIC_TEST_OPENSSL_FLAGS
+#ifdef QUIC_TEST_OPENSSL_SESSION
 TEST_P(TlsTest, AcceptedCertificateResultSurvivesResumptionTicket)
 {
     const bool DeferValidation = GetParam();
