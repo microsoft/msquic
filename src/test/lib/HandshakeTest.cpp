@@ -440,7 +440,8 @@ void QuicTestEncryptedClientHelloRejectionCertificate(const QUIC_CREDENTIAL_CONF
     uint8_t Config[sizeof(TestEchConfigList)];
     memcpy(Config, TestEchConfigList, sizeof(Config));
     uint32_t Size = sizeof(Config);
-    for (bool PublicNameMatches : {false, true}) {
+    const bool PublicNameMatchCases[] = { false, true };
+    for (bool PublicNameMatches : PublicNameMatchCases) {
         if (PublicNameMatches) {
             // Replace cover.test with localhost and shorten the name, ECHConfig and ECHConfigList vectors.
             constexpr size_t NameOffset = sizeof(Config) - 2 - (sizeof("cover.test") - 1);
