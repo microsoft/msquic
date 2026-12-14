@@ -2588,6 +2588,18 @@ CxPlatTlsInitialize(
                         X509* PeerCert = SSL_SESSION_get0_peer(Session);
                         BOOLEAN PeerCertMatchesServerName = FALSE;
                         if (PeerCert != NULL) {
+                            //
+                            // OpenSSL 4.1 deprecates the standalone name checks in
+                            // favor of X509_verify_cert. A cached leaf has no chain
+                            // here and only needs to match the current identity.
+                            //
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable: 4996)
+#elif defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
                             if (IsIpLiteral) {
                                 PeerCertMatchesServerName =
                                     X509_check_ip_asc(
@@ -2603,6 +2615,11 @@ CxPlatTlsInitialize(
                                         X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS,
                                         NULL) == 1;
                             }
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#elif defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
                         }
                         if (!PeerCertMatchesServerName) {
                             QuicTraceEvent(
