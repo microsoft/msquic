@@ -259,15 +259,17 @@ protected:
         ClientCertParams = (QUIC_CREDENTIAL_CONFIG*)CxPlatGetSelfSignedCert(CXPLAT_SELF_SIGN_CERT_USER, TRUE, NULL);
         ASSERT_NE(nullptr, ClientCertParams);
 
+#ifdef QUIC_ENABLE_CA_CERTIFICATE_FILE_TESTS
         ServerCaCertificateFile = CxPlatGetSelfSignedCertCaCertificateFileName(FALSE);
         ClientCaCertificateFile = CxPlatGetSelfSignedCertCaCertificateFileName(TRUE);
         CaSelfSignedCertParams = (QUIC_CREDENTIAL_CONFIG*)CxPlatGetSelfSignedCert(CXPLAT_SELF_SIGN_CA_CERT_USER, FALSE, ClientCaCertificateFile);
         ASSERT_NE(nullptr, CaSelfSignedCertParams);
         CaSelfSignedCertParamsFlags = CaSelfSignedCertParams->Flags;
         CaClientCertParams = (QUIC_CREDENTIAL_CONFIG*)CxPlatGetSelfSignedCert(CXPLAT_SELF_SIGN_CA_CERT_USER, TRUE, ServerCaCertificateFile);
-        ASSERT_NE(nullptr, ClientCertParams);
+        ASSERT_NE(nullptr, CaClientCertParams);
 
         CaClientCertParams->Flags |= QUIC_CREDENTIAL_FLAG_NO_CERTIFICATE_VALIDATION;
+#endif
         ClientCertParams->Flags |= QUIC_CREDENTIAL_FLAG_NO_CERTIFICATE_VALIDATION;
 
 #ifndef QUIC_DISABLE_PFX_TESTS
@@ -293,6 +295,7 @@ protected:
         SelfSignedCertParams = nullptr;
         CxPlatFreeSelfSignedCert(ClientCertParams);
         ClientCertParams = nullptr;
+#ifdef QUIC_ENABLE_CA_CERTIFICATE_FILE_TESTS
         CxPlatFreeSelfSignedCert(CaSelfSignedCertParams);
         CaSelfSignedCertParams = nullptr;
         CxPlatFreeSelfSignedCert(CaClientCertParams);
@@ -301,6 +304,7 @@ protected:
         ServerCaCertificateFile = nullptr;
         CxPlatFreeSelfSignedCertCaFile(ClientCaCertificateFile);
         ClientCaCertificateFile = nullptr;
+#endif
 #ifndef QUIC_DISABLE_PFX_TESTS
         if (CertParamsFromFile != nullptr) {
             if (CertParamsFromFile->CertificatePkcs12->Asn1Blob) {
