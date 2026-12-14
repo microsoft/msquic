@@ -2638,15 +2638,17 @@ CxPlatTlsInitialize(
             goto Exit;
         }
 
+        BOOLEAN SetSni = !IsIpLiteral;
 #ifdef CXPLAT_OPENSSL_ECH
         if (TlsContext->EchConfigured) {
             if (IsIpLiteral || SSL_ech_set1_server_names(TlsContext->Ssl, TlsContext->ServerName, NULL, 0) != 1) {
                 Status = QUIC_STATUS_INVALID_PARAMETER;
                 goto Exit;
             }
-        } else
+            SetSni = FALSE;
+        }
 #endif
-        if (!IsIpLiteral &&
+        if (SetSni &&
             SSL_set_tlsext_host_name(TlsContext->Ssl, TlsContext->ServerName) != 1) {
             QuicTraceEvent(
                 TlsError,
