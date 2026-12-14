@@ -324,13 +324,6 @@ QuicCryptoTlsReadInitial(
     _Inout_ QUIC_CLIENT_HELLO* Hello
     );
 
-_IRQL_requires_max_(PASSIVE_LEVEL)
-QUIC_STATUS
-QuicCryptoTlsApplyClientHello(
-    _In_ QUIC_CONNECTION* Connection,
-    _In_ const QUIC_CLIENT_HELLO* Hello
-    );
-
 //
 // Reads only the ClientRandom out of the initial CRYPTO data.
 // MUST ONLY BE CALLED AFTER QuicCryptoTlsReadInitial!!

@@ -656,34 +656,6 @@ QuicCryptoTlsReadInitial(
 
 _IRQL_requires_max_(PASSIVE_LEVEL)
 QUIC_STATUS
-QuicCryptoTlsApplyClientHello(
-    _In_ QUIC_CONNECTION* Connection,
-    _In_ const QUIC_CLIENT_HELLO* Hello
-    )
-{
-    if (Hello->Info.ClientAlpnList == NULL) {
-        QuicTraceEvent(
-            ConnError,
-            "[conn][%p] ERROR, %s.",
-            Connection,
-            "No ALPN list extension present");
-    } else if (Hello->TransportParameters == NULL) {
-        QuicTraceEvent(
-            ConnError,
-            "[conn][%p] ERROR, %s.",
-            Connection,
-            "No QUIC TP extension present");
-    } else if (QuicCryptoTlsDecodeTransportParameters(
-            Connection, FALSE, Hello->TransportParameters, Hello->TransportParametersLength,
-            &Connection->PeerTransportParams)) {
-        return QuicConnProcessPeerTransportParameters(Connection, FALSE);
-    }
-    QuicConnTransportError(Connection, QUIC_ERROR_CRYPTO_HANDSHAKE_FAILURE);
-    return QUIC_STATUS_INVALID_PARAMETER;
-}
-
-_IRQL_requires_max_(PASSIVE_LEVEL)
-QUIC_STATUS
 QuicCryptoTlsReadClientRandom(
     _In_reads_(BufferLength)
         const uint8_t* Buffer,
