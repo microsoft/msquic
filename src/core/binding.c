@@ -365,7 +365,7 @@ QuicBindingRegisterListener(
             BindingErrorStatus,
             "[bind][%p] ERROR, %u, %s.",
             Binding,
-            QUIC_STATUS_ADDRESS_IN_USE,
+            (uint32_t)QUIC_STATUS_ADDRESS_IN_USE,
             "Binding already in use");
         return QUIC_STATUS_ADDRESS_IN_USE;
     }
