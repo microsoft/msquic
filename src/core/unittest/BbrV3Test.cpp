@@ -131,7 +131,10 @@ protected:
         Packet.Flags.KeyType = QUIC_PACKET_KEY_1_RTT;
         Packet.Flags.IsAckEliciting = TRUE;
         Packet.FrameCount = 1;
-        Packet.Frames[0].Type = QUIC_FRAME_PING;
+        // Frames is a zero-length trailing array. Populate its backing storage.
+        QUIC_SENT_FRAME_METADATA Frame{};
+        Frame.Type = QUIC_FRAME_PING;
+        CxPlatCopyMemory(Storage.Raw + FIELD_OFFSET(QUIC_SENT_PACKET_METADATA, Frames), &Frame, sizeof(Frame));
         QuicLossDetectionOnPacketSent(&Connection.LossDetection, QuicPathGetActive(&Connection.Paths), &Packet);
     }
 };
