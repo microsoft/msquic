@@ -470,6 +470,8 @@ QuicLossDetectionOnPacketSent(
 
     SentPacket->Flags.IsAppLimited = QuicCongestionControlIsAppLimited(&Connection->CongestionControl);
 
+    BbrV3CongestionControlOnPacketSent(&Connection->CongestionControl, SentPacket);
+
     LossDetection->TotalBytesSent += TempSentPacket->PacketLength;
 
     SentPacket->TotalBytesSent = LossDetection->TotalBytesSent;
@@ -907,6 +909,7 @@ QuicLossDetectionDetectAndHandleLostPackets(
 {
     QUIC_CONNECTION* Connection = QuicLossDetectionGetConnection(LossDetection);
     uint32_t LostRetransmittableBytes = 0;
+    QUIC_SENT_PACKET_METADATA* NewlyLostPackets = NULL;
     QUIC_SENT_PACKET_METADATA* Packet;
 
     if (LossDetection->LostPackets != NULL) {
@@ -1026,6 +1029,9 @@ QuicLossDetectionDetectAndHandleLostPackets(
             }
 
             *LossDetection->LostPacketsTail = Packet;
+            if (NewlyLostPackets == NULL) {
+                NewlyLostPackets = Packet;
+            }
             LossDetection->LostPacketsTail = &Packet->Next;
             Packet = Packet->Next;
             *LossDetection->LostPacketsTail = NULL;
@@ -1043,6 +1049,8 @@ QuicLossDetectionDetectAndHandleLostPackets(
             }
 
             QUIC_LOSS_EVENT LossEvent = {
+                .TimeNow = TimeNow,
+                .LostPackets = NewlyLostPackets,
                 .LargestPacketNumberLost = LargestLostPacketNumber,
                 .LargestSentPacketNumber = LossDetection->LargestSentPacketNumber,
                 .NumRetransmittableBytes = LostRetransmittableBytes,
