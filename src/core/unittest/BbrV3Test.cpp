@@ -789,6 +789,45 @@ TEST_F(BbrV3Test, ProbeRttUsesHalfBdpAndACompleteRound)
     ASSERT_EQ(Bbr.BbrState, (uint32_t)BBR_STATE_PROBE_BW);
 }
 
+TEST_F(BbrV3Test, EqualRttSamplesDoNotPostponeProbeRtt)
+{
+    EnterCruise();
+    auto Event = MakeBbrAckEvent(TestTime + 4000000, 1, 100, 0, 50000, 50000);
+    QuicCongestionControlOnDataAcknowledged(&Cc, &Event);
+    EXPECT_EQ(Model.ProbeRttMinTimestamp, TestTime);
+
+    Event = MakeBbrAckEvent(TestTime + 5000001, 2, 100, 0, 50000, 50000);
+    QuicCongestionControlOnDataAcknowledged(&Cc, &Event);
+    EXPECT_EQ(Bbr.BbrState, (uint32_t)BBR_STATE_PROBE_RTT);
+}
+
+TEST_F(BbrV3Test, ProbeRttExitPreservesAgeOfLongTermMinimum)
+{
+    EnterCruise();
+    auto Event = MakeBbrAckEvent(TestTime + 5000001, 1, 100, 0, 70000, 70000);
+    QuicCongestionControlOnDataAcknowledged(&Cc, &Event);
+    ASSERT_EQ(Bbr.BbrState, (uint32_t)BBR_STATE_PROBE_RTT);
+
+    Model.BandwidthLow = 4000000;
+    Model.InflightLow = 20000;
+    Model.InflightHigh = 90000;
+    Event = MakeBbrAckEvent(TestTime + 5200002, 101, 110, 0, 60000, 60000);
+    QuicCongestionControlOnDataAcknowledged(&Cc, &Event);
+    ASSERT_EQ(Bbr.BbrState, (uint32_t)BBR_STATE_PROBE_BW);
+    EXPECT_EQ(Model.BandwidthLow, UINT64_MAX);
+    EXPECT_EQ(Model.InflightLow, UINT32_MAX);
+    EXPECT_EQ(Model.InflightHigh, 90000u);
+    EXPECT_EQ(Bbr.MinRttTimestamp, TestTime);
+    EXPECT_EQ(Bbr.MinRtt, 50000u);
+
+    // The old minimum has expired. Use the best sample from the recent
+    // probe, even if the latest ACK has a higher RTT.
+    Event = MakeBbrAckEvent(TestTime + 10000001, 102, 110, 0, 80000, 80000);
+    QuicCongestionControlOnDataAcknowledged(&Cc, &Event);
+    EXPECT_EQ(Bbr.MinRtt, 60000u);
+    EXPECT_EQ(Bbr.MinRttTimestamp, TestTime + 5200002);
+}
+
 TEST_F(BbrV3Test, ProbeRttRespectsModelAndRecoveryBounds)
 {
     Bbr.BbrState = BBR_STATE_PROBE_RTT;

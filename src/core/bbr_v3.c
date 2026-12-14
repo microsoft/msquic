@@ -37,6 +37,16 @@ BbrV3InflightWithHeadroom(
 
 static
 void
+BbrV3ResetShortTermModel(
+    _Inout_ BBR_V3_MODEL* Model
+    )
+{
+    Model->InflightLow = UINT32_MAX;
+    Model->BandwidthLow = UINT64_MAX;
+}
+
+static
+void
 BbrV3StartPhase(
     _In_ QUIC_CONGESTION_CONTROL_BBR_V3* BbrV3,
     _In_ BBR_V3_PHASE Phase,
@@ -58,8 +68,7 @@ BbrV3StartPhase(
         Bbr->PacingGain = GAIN_UNIT * 9 / 10;
         BbrV3->Model.LossInRound = FALSE;
     } else if (Phase == BBR_V3_PHASE_REFILL) {
-        BbrV3->Model.InflightLow = UINT32_MAX;
-        BbrV3->Model.BandwidthLow = UINT64_MAX;
+        BbrV3ResetShortTermModel(&BbrV3->Model);
         BbrV3->Model.LossInRound = FALSE;
         BbrV3->Model.BandwidthLatest = 0;
         BbrV3->Model.InflightLatest = 0;
@@ -304,9 +313,10 @@ BbrV3CongestionControlHandleAckInProbeRtt(
     if (Bbr->ProbeRttEndTimeValid) {
         if (Bbr->RoundTripCounter > Bbr->ProbeRttRound &&
             CxPlatTimeAtOrBefore64(Bbr->ProbeRttEndTime, AckTime)) {
-            Bbr->MinRttTimestamp = AckTime;
-            Bbr->MinRttTimestampValid = TRUE;
+            // Schedule the next probe without extending the lifetime of an
+            // older minimum RTT or retaining limits learned while draining.
             Cc->BbrV3.Model.ProbeRttMinTimestamp = AckTime;
+            BbrV3ResetShortTermModel(&Cc->BbrV3.Model);
             Bbr->CongestionWindow = CXPLAT_MAX(Bbr->CongestionWindow, Cc->BbrV3.Model.PriorCongestionWindow);
 
             if (Bbr->BtlbwFound) {
@@ -582,22 +592,23 @@ BbrV3CongestionControlOnDataAcknowledged(
         return BbrUpdateBlockedState(Cc, PreviousCanSendState);
     }
 
+    BOOLEAN ProbeExpired = FALSE;
     if (AckEvent->MinRttValid) {
-        Bbr->RttSampleExpired = Bbr->MinRttTimestampValid ?
-           CxPlatTimeAtOrBefore64(Bbr->MinRttTimestamp + kBbrMinRttExpirationInMicroSecs, AckEvent->TimeNow) :
-           FALSE;
-        if (Bbr->RttSampleExpired || Bbr->MinRtt > AckEvent->MinRtt) {
-            Bbr->MinRtt = AckEvent->MinRtt;
-            Bbr->MinRttTimestamp = AckEvent->TimeNow;
+        BBR_V3_MODEL* Model = &Cc->BbrV3.Model;
+        ProbeExpired = Model->ProbeRttMin != UINT64_MAX &&
+            CxPlatTimeAtOrBefore64(Model->ProbeRttMinTimestamp + S_TO_US(5), AckEvent->TimeNow);
+        if (AckEvent->MinRtt < Model->ProbeRttMin || ProbeExpired) {
+            Model->ProbeRttMin = AckEvent->MinRtt;
+            Model->ProbeRttMinTimestamp = AckEvent->TimeNow;
+        }
+        // The ten-second filter tracks the best sample from the shorter
+        // probe window, including its timestamp.
+        if (!Bbr->MinRttTimestampValid || Model->ProbeRttMin < Bbr->MinRtt ||
+            CxPlatTimeAtOrBefore64(Bbr->MinRttTimestamp + kBbrMinRttExpirationInMicroSecs, AckEvent->TimeNow)) {
+            Bbr->MinRtt = Model->ProbeRttMin;
+            Bbr->MinRttTimestamp = Model->ProbeRttMinTimestamp;
             Bbr->MinRttTimestampValid = TRUE;
         }
-        BOOLEAN ProbeExpired = CxPlatTimeAtOrBefore64(
-            Cc->BbrV3.Model.ProbeRttMinTimestamp + S_TO_US(5), AckEvent->TimeNow);
-        if (AckEvent->MinRtt <= Cc->BbrV3.Model.ProbeRttMin || ProbeExpired) {
-            Cc->BbrV3.Model.ProbeRttMin = AckEvent->MinRtt;
-            Cc->BbrV3.Model.ProbeRttMinTimestamp = AckEvent->TimeNow;
-        }
-        Bbr->RttSampleExpired = ProbeExpired;
     }
 
     BOOLEAN NewRoundTrip = FALSE;
@@ -656,8 +667,7 @@ BbrV3CongestionControlOnDataAcknowledged(
 
     if (Bbr->BbrState != BBR_STATE_PROBE_RTT &&
         !Bbr->ExitingQuiescence &&
-        Bbr->MinRttTimestampValid &&
-        Bbr->RttSampleExpired) {
+        ProbeExpired) {
         BbrV3CongestionControlTransitToProbeRtt(Cc, AckEvent->LargestSentPacketNumber);
     }
 

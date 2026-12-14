@@ -34,7 +34,9 @@ fairness or throughput on real networks.
   The send quantum is a millisecond budget, capped at 64 KiB.
 - ProbeRTT has a five-second freshness clock separate from the ten-second
   minimum-RTT filter. Its target is half a BDP with a four-packet floor; exit
-  requires both a packet round and 200 ms at low inflight.
+  requires both a packet round and 200 ms at low inflight. Exit clears the
+  short-term limits and schedules the next probe. The ten-second filter
+  retains the age of its minimum until a lower sample arrives or it expires.
 - Spurious recovery restores the saved limits and state. A path reset clears
   its model while preserving cumulative loss accounting for outstanding packets.
 - Controllers without an ECN response do not mark outgoing packets ECT.
