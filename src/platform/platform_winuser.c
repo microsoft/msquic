@@ -689,7 +689,7 @@ CxPlatThreadCreate(
             "[ lib] ERROR, %u, %s.",
             Error,
             "CreateThread");
-        return Error;
+        return HRESULT_FROM_WIN32(Error);
     }
 #else // CXPLAT_USE_CUSTOM_THREAD_CONTEXT
     *Thread =
@@ -707,7 +707,7 @@ CxPlatThreadCreate(
             "[ lib] ERROR, %u, %s.",
             Error,
             "CreateThread");
-        return Error;
+        return HRESULT_FROM_WIN32(Error);
     }
 #endif // CXPLAT_USE_CUSTOM_THREAD_CONTEXT
     CXPLAT_DBG_ASSERT(Config->IdealProcessor < CxPlatProcCount());
