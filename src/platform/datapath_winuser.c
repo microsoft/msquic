@@ -945,23 +945,27 @@ CxPlatDataPathGetLocalAddresses(
     }
 
     CxPlatZeroMemory(*Addresses, Index * sizeof(CXPLAT_ADAPTER_ADDRESS));
-    *AddressesCount = Index;
     Index = 0;
 
     for (PIP_ADAPTER_ADDRESSES Iter = AdapterAddresses; Iter != NULL; Iter = Iter->Next) {
         for (PIP_ADAPTER_UNICAST_ADDRESS_LH Iter2 = Iter->FirstUnicastAddress; Iter2 != NULL; Iter2 = Iter2->Next) {
-            CxPlatCopyMemory(
-                &(*Addresses)[Index].Address,
-                Iter2->Address.lpSockaddr,
-                sizeof(QUIC_ADDR));
-            (*Addresses)[Index].InterfaceIndex =
-                Iter2->Address.lpSockaddr->sa_family == AF_INET ?
-                    (uint32_t)Iter->IfIndex : (uint32_t)Iter->Ipv6IfIndex;
-            (*Addresses)[Index].InterfaceType = (uint16_t)Iter->IfType;
-            (*Addresses)[Index].OperationStatus = (CXPLAT_OPERATION_STATUS)Iter->OperStatus;
-            Index++;
+            if (Iter2->Address.lpSockaddr != NULL &&
+                Iter2->Address.iSockaddrLength > 0 &&
+                (size_t)Iter2->Address.iSockaddrLength <= sizeof(QUIC_ADDR)) {
+                CxPlatCopyMemory(
+                    &(*Addresses)[Index].Address,
+                    Iter2->Address.lpSockaddr,
+                    (size_t)Iter2->Address.iSockaddrLength);
+                (*Addresses)[Index].InterfaceIndex =
+                    Iter2->Address.lpSockaddr->sa_family == AF_INET ?
+                        (uint32_t)Iter->IfIndex : (uint32_t)Iter->Ipv6IfIndex;
+                (*Addresses)[Index].InterfaceType = (uint16_t)Iter->IfType;
+                (*Addresses)[Index].OperationStatus = (CXPLAT_OPERATION_STATUS)Iter->OperStatus;
+                Index++;
+            }
         }
     }
+    *AddressesCount = Index;
 
 Exit:
 
@@ -1092,18 +1096,22 @@ CxPlatDataPathGetGatewayAddresses(
     }
 
     CxPlatZeroMemory(*GatewayAddresses, Index * sizeof(QUIC_ADDR));
-    *GatewayAddressesCount = Index;
     Index = 0;
 
     for (PIP_ADAPTER_ADDRESSES Iter = AdapterAddresses; Iter != NULL; Iter = Iter->Next) {
         for (PIP_ADAPTER_GATEWAY_ADDRESS_LH Iter2 = Iter->FirstGatewayAddress; Iter2 != NULL; Iter2 = Iter2->Next) {
-            CxPlatCopyMemory(
-                &(*GatewayAddresses)[Index],
-                Iter2->Address.lpSockaddr,
-                sizeof(QUIC_ADDR));
-            Index++;
+            if (Iter2->Address.lpSockaddr != NULL &&
+                Iter2->Address.iSockaddrLength > 0 &&
+                (size_t)Iter2->Address.iSockaddrLength <= sizeof(QUIC_ADDR)) {
+                CxPlatCopyMemory(
+                    &(*GatewayAddresses)[Index],
+                    Iter2->Address.lpSockaddr,
+                    (size_t)Iter2->Address.iSockaddrLength);
+                Index++;
+            }
         }
     }
+    *GatewayAddressesCount = Index;
 
 Exit:
 
