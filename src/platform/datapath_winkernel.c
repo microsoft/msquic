@@ -689,6 +689,7 @@ DataPathInitialize(
     uint32_t DatapathLength;
     CXPLAT_DATAPATH* Datapath;
     BOOLEAN WskRegistered = FALSE;
+    BOOLEAN WskProviderNpiCaptured = FALSE;
     WSK_EVENT_CALLBACK_CONTROL CallbackControl =
     {
         &NPI_WSK_INTERFACE_ID,
@@ -820,6 +821,7 @@ DataPathInitialize(
             "WskCaptureProviderNPI");
         goto Error;
     }
+    WskProviderNpiCaptured = TRUE;
 
     Status =
         Datapath->WskProviderNpi.Dispatch->
@@ -871,6 +873,9 @@ DataPathInitialize(
 
 Error:
 
+    if (WskProviderNpiCaptured) {
+        WskReleaseProviderNPI(&Datapath->WskRegistration);
+    }
     if (WskRegistered) {
         WskDeregister(&Datapath->WskRegistration);
     }
