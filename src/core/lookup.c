@@ -105,6 +105,7 @@ QuicLookupCreateHashTable(
         if (Failed) {
             for (uint16_t i = 0; i < Cleanup; i++) {
                 CxPlatHashtableUninitialize(&Lookup->HASH.Tables[i].Table);
+                CxPlatDispatchRwLockUninitialize(&Lookup->HASH.Tables[i].RwLock);
             }
             CXPLAT_FREE(Lookup->HASH.Tables, QUIC_POOL_LOOKUP_HASHTABLE);
             Lookup->HASH.Tables = NULL;
@@ -231,6 +232,7 @@ QuicLookupRebalance(
 #pragma warning(disable:6001)
                 CxPlatHashtableUninitialize(&PreviousTable[i].Table);
 #pragma warning(pop)
+                CxPlatDispatchRwLockUninitialize(&PreviousTable[i].RwLock);
             }
             CXPLAT_FREE(PreviousTable, QUIC_POOL_LOOKUP_HASHTABLE);
         }
