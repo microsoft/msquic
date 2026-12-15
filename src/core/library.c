@@ -1105,7 +1105,7 @@ QuicLibrarySetGlobalParam(
     switch (Param) {
     case QUIC_PARAM_GLOBAL_RETRY_MEMORY_PERCENT:
 
-        if (BufferLength != sizeof(MsQuicLib.Settings.RetryMemoryLimit)) {
+        if (Buffer == NULL || BufferLength != sizeof(MsQuicLib.Settings.RetryMemoryLimit)) {
             Status = QUIC_STATUS_INVALID_PARAMETER;
             break;
         }
@@ -1127,7 +1127,7 @@ QuicLibrarySetGlobalParam(
 
     case QUIC_PARAM_GLOBAL_LOAD_BALACING_MODE: {
 
-        if (BufferLength != sizeof(uint16_t)) {
+        if (Buffer == NULL || BufferLength != sizeof(uint16_t)) {
             Status = QUIC_STATUS_INVALID_PARAMETER;
             break;
         }
@@ -1438,7 +1438,7 @@ QuicLibrarySetGlobalParam(
             Status = QUIC_STATUS_INVALID_STATE;
             break;
         }
-        if (BufferLength != QUIC_STATELESS_RESET_KEY_LENGTH * sizeof(uint8_t)) {
+        if (Buffer == NULL || BufferLength != QUIC_STATELESS_RESET_KEY_LENGTH * sizeof(uint8_t)) {
             Status = QUIC_STATUS_INVALID_PARAMETER;
             break;
         }
