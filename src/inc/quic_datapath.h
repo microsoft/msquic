@@ -481,6 +481,11 @@ typedef struct CXPLAT_DATAPATH_INIT_CONFIG {
     //
     BOOLEAN EnableDscpOnRecv;
 
+    //
+    // Disable Linux UDP send segmentation before sizing send pools.
+    //
+    BOOLEAN DisableSendSegmentation;
+
     _Field_size_(XdpMapConfigCount)
     const CXPLAT_XDP_MAP_CONFIG* XdpMapConfigs;
     uint32_t XdpMapConfigCount;
