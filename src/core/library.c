@@ -1105,7 +1105,7 @@ QuicLibrarySetGlobalParam(
     switch (Param) {
     case QUIC_PARAM_GLOBAL_RETRY_MEMORY_PERCENT:
 
-        if (BufferLength != sizeof(MsQuicLib.Settings.RetryMemoryLimit)) {
+        if (Buffer == NULL || BufferLength != sizeof(MsQuicLib.Settings.RetryMemoryLimit)) {
             Status = QUIC_STATUS_INVALID_PARAMETER;
             break;
         }
@@ -1127,7 +1127,7 @@ QuicLibrarySetGlobalParam(
 
     case QUIC_PARAM_GLOBAL_LOAD_BALACING_MODE: {
 
-        if (BufferLength != sizeof(uint16_t)) {
+        if (Buffer == NULL || BufferLength != sizeof(uint16_t)) {
             Status = QUIC_STATUS_INVALID_PARAMETER;
             break;
         }
@@ -1269,10 +1269,16 @@ QuicLibrarySetGlobalParam(
 
     case QUIC_PARAM_GLOBAL_EXECUTION_CONFIG: {
         if (BufferLength == 0) {
+            CxPlatLockAcquire(&MsQuicLib.Lock);
+            if (MsQuicLib.LazyInitComplete) {
+                CxPlatLockRelease(&MsQuicLib.Lock);
+                return QUIC_STATUS_INVALID_STATE;
+            }
             if (MsQuicLib.ExecutionConfig != NULL) {
                 CXPLAT_FREE(MsQuicLib.ExecutionConfig, QUIC_POOL_EXECUTION_CONFIG);
                 MsQuicLib.ExecutionConfig = NULL;
             }
+            CxPlatLockRelease(&MsQuicLib.Lock);
             return QUIC_STATUS_SUCCESS;
         }
 
@@ -1438,7 +1444,7 @@ QuicLibrarySetGlobalParam(
             Status = QUIC_STATUS_INVALID_STATE;
             break;
         }
-        if (BufferLength != QUIC_STATELESS_RESET_KEY_LENGTH * sizeof(uint8_t)) {
+        if (Buffer == NULL || BufferLength != QUIC_STATELESS_RESET_KEY_LENGTH * sizeof(uint8_t)) {
             Status = QUIC_STATUS_INVALID_PARAMETER;
             break;
         }
@@ -1700,30 +1706,27 @@ QuicLibraryGetGlobalParam(
         break;
 
     case QUIC_PARAM_GLOBAL_EXECUTION_CONFIG: {
+        CxPlatLockAcquire(&MsQuicLib.Lock);
         if (MsQuicLib.ExecutionConfig == NULL) {
             *BufferLength = 0;
             Status = QUIC_STATUS_SUCCESS;
-            break;
+        } else {
+            const uint32_t ConfigLength =
+                QUIC_GLOBAL_EXECUTION_CONFIG_MIN_SIZE +
+                sizeof(uint16_t) * MsQuicLib.ExecutionConfig->ProcessorCount;
+
+            if (*BufferLength < ConfigLength) {
+                *BufferLength = ConfigLength;
+                Status = QUIC_STATUS_BUFFER_TOO_SMALL;
+            } else if (Buffer == NULL) {
+                Status = QUIC_STATUS_INVALID_PARAMETER;
+            } else {
+                *BufferLength = ConfigLength;
+                CxPlatCopyMemory(Buffer, MsQuicLib.ExecutionConfig, ConfigLength);
+                Status = QUIC_STATUS_SUCCESS;
+            }
         }
-
-        const uint32_t ConfigLength =
-            QUIC_GLOBAL_EXECUTION_CONFIG_MIN_SIZE +
-            sizeof(uint16_t) * MsQuicLib.ExecutionConfig->ProcessorCount;
-
-        if (*BufferLength < ConfigLength) {
-            *BufferLength = ConfigLength;
-            Status = QUIC_STATUS_BUFFER_TOO_SMALL;
-            break;
-        }
-
-        if (Buffer == NULL) {
-            Status = QUIC_STATUS_INVALID_PARAMETER;
-            break;
-        }
-
-        *BufferLength = ConfigLength;
-        CxPlatCopyMemory(Buffer, MsQuicLib.ExecutionConfig, ConfigLength);
-        Status = QUIC_STATUS_SUCCESS;
+        CxPlatLockRelease(&MsQuicLib.Lock);
         break;
     }
 
