@@ -294,7 +294,7 @@ QuicCryptoInitializeTls(
     Crypto->TlsState.BufferTotalLength = 0;
 
     TlsConfig.IsServer = IsServer;
-    TlsConfig.ServerEarlyDataEnabled =
+    TlsConfig.EarlyDataEnabled =
         IsServer &&
         Connection->Settings.ServerResumptionLevel == QUIC_SERVER_RESUME_AND_ZERORTT;
     if (IsServer) {

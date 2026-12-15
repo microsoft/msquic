@@ -1769,11 +1769,11 @@ CxPlatTlsInitialize(
     if (Config->IsServer) {
         SSL_set_quic_early_data_enabled(
             TlsContext->Ssl,
-            Config->ServerEarlyDataEnabled ? 1 : 0);
+            Config->EarlyDataEnabled ? 1 : 0);
 
         if (SSL_set_max_early_data(
                 TlsContext->Ssl,
-                Config->ServerEarlyDataEnabled ? UINT32_MAX : 0) != 1) {
+                Config->EarlyDataEnabled ? UINT32_MAX : 0) != 1) {
             QuicTraceEvent(
                 TlsErrorStatus,
                 "[ tls][%p] ERROR, %u, %s.",
@@ -1784,6 +1784,7 @@ CxPlatTlsInitialize(
             goto Exit;
         }
     } else if (!(Config->SecConfig->TlsFlags & CXPLAT_TLS_CREDENTIAL_FLAG_DISABLE_RESUMPTION)) {
+        CXPLAT_DBG_ASSERT(!Config->IsServer);
 
         if (Config->ResumptionTicketLength != 0) {
             CXPLAT_DBG_ASSERT(Config->ResumptionTicketBuffer != NULL);

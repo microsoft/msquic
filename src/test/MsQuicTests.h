@@ -624,7 +624,7 @@ QuicTestConnectAndPing(
     _In_ bool ClientRebind,
     _In_ bool ClientZeroRtt,
     _In_ QUIC_SERVER_RESUMPTION_LEVEL ServerResumptionLevel,
-    _In_ bool ServerRejectZeroRtt,
+    _In_ bool UseBadTicketKey,
     _In_ bool UseSendBuffer,
     _In_ bool UnidirectionalStreams,
     _In_ bool ServerInitiatedStreams,
@@ -646,16 +646,24 @@ QuicTestConnectAndPing_Send0Rtt(
     const Send0RttArgs1& Params
     );
 
-struct Send0RttArgs2 {
+struct Reject0RttArgs {
     int Family;
     uint64_t Length;
-    bool ResumeOnly;
-    bool NoResume;
 };
 
 void
 QuicTestConnectAndPing_Reject0Rtt(
-    const Send0RttArgs2& Params
+    const Reject0RttArgs& Params
+    );
+
+void
+QuicTestConnectAndPing_ResumeOnlyReject0Rtt(
+    const Reject0RttArgs& Params
+    );
+
+void
+QuicTestConnectAndPing_NoResumeReject0Rtt(
+    const Reject0RttArgs& Params
     );
 
 struct SendLargeArgs {
