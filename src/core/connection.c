@@ -6710,7 +6710,7 @@ QuicConnParamSet(
 
     case QUIC_PARAM_CONN_CLOSE_REASON_PHRASE:
 
-        if (BufferLength > QUIC_MAX_CONN_CLOSE_REASON_LENGTH) {
+        if (Buffer == NULL || BufferLength == 0 || BufferLength > QUIC_MAX_CONN_CLOSE_REASON_LENGTH) {
             Status = QUIC_STATUS_INVALID_PARAMETER;
             break;
         }
@@ -6718,7 +6718,7 @@ QuicConnParamSet(
         //
         // Require the reason to be null terminated.
         //
-        if (Buffer && ((char*)Buffer)[BufferLength - 1] != 0) {
+        if (((char*)Buffer)[BufferLength - 1] != 0) {
             Status = QUIC_STATUS_INVALID_PARAMETER;
             break;
         }
@@ -6736,7 +6736,7 @@ QuicConnParamSet(
         Connection->CloseReasonPhrase =
             CXPLAT_ALLOC_NONPAGED(BufferLength, QUIC_POOL_CLOSE_REASON);
 
-        if (Buffer && Connection->CloseReasonPhrase != NULL) {
+        if (Connection->CloseReasonPhrase != NULL) {
             CxPlatCopyMemory(
                 Connection->CloseReasonPhrase,
                 Buffer,
