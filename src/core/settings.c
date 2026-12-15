@@ -702,6 +702,11 @@ QuicSettingApply(
         return FALSE;
     }
 
+    if (Source->IsSet.HyStartEnabled && (!Destination->IsSet.HyStartEnabled || OverWrite)) {
+        Destination->HyStartEnabled = Source->HyStartEnabled;
+        Destination->IsSet.HyStartEnabled = TRUE;
+    }
+
     if (Source->IsSet.EncryptionOffloadAllowed && (!Destination->IsSet.EncryptionOffloadAllowed || OverWrite)) {
         Destination->EncryptionOffloadAllowed = Source->EncryptionOffloadAllowed;
         Destination->IsSet.EncryptionOffloadAllowed = TRUE;
