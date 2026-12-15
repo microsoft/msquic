@@ -319,6 +319,8 @@ QuicTestMtuDiscovery(const MtuArgs& Params)
     bool DropServerProbePackets = Params.DropMode & 2;
     bool RaiseMinimumMtu = Params.RaiseMinimum;
 
+    // The registration drains server callbacks during teardown.
+    CxPlatEvent PeerAddressChanged;
     MsQuicRegistration Registration(true);
     TEST_QUIC_SUCCEEDED(Registration.GetInitStatus());
 
@@ -341,7 +343,6 @@ QuicTestMtuDiscovery(const MtuArgs& Params)
     MsQuicConfiguration ClientConfiguration(Registration, Alpn, Settings, ClientCredConfig);
     TEST_QUIC_SUCCEEDED(ClientConfiguration.GetInitStatus());
 
-    CxPlatEvent PeerAddressChanged;
     auto OnServerEvent = [](MsQuicConnection*, void* Context, QUIC_CONNECTION_EVENT* Event) -> QUIC_STATUS {
         if (Event->Type == QUIC_CONNECTION_EVENT_PEER_ADDRESS_CHANGED) {
             CxPlatEventSet(*static_cast<CXPLAT_EVENT*>(Context));
@@ -386,12 +387,20 @@ QuicTestMtuDiscovery(const MtuArgs& Params)
     if (MinimumSizedTunnel) {
         QuicAddr LocalAddress;
         TEST_QUIC_SUCCEEDED(Connection.GetLocalAddr(LocalAddress));
+        // Change the port so the new path still has a routable peer on raw datapaths.
         QUIC_ADDR NewAddress = LocalAddress.SockAddr;
-        QuicAddrIncrement(&NewAddress);
+        uint16_t NewPort = LocalAddress.GetPort();
+        do {
+            NewPort = NewPort == UINT16_MAX ? 1 : (uint16_t)(NewPort + 1);
+        } while (NewPort == ServerLocalAddr.GetPort());
+        QuicAddrSetPort(&NewAddress, NewPort);
         ReplaceAddressHelper Rebind(LocalAddress.SockAddr, NewAddress);
         TEST_QUIC_SUCCEEDED(Connection.SetKeepAlivePadding(1000));
         TEST_QUIC_SUCCEEDED(Connection.SetSettings(MsQuicSettings{}.SetKeepAlive(25)));
         TEST_TRUE(PeerAddressChanged.WaitTimeout(TestWaitTimeout));
+        TEST_QUIC_SUCCEEDED(Connection.SetSettings(MsQuicSettings{}.SetKeepAlive(0)));
+        TEST_QUIC_SUCCEEDED(Listener.LastConnection->GetStatistics(&ServerStats));
+        TEST_EQUAL(ServerExpectedMtu, ServerStats.SendPathMtu);
 
         // The rebinding hook drops sends to the old address. Fill a server PING
         // to the new path's MTU and observe its UDP payload at the receiver.
