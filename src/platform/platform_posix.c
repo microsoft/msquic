@@ -645,13 +645,15 @@ CxPlatThreadCreate(
     QUIC_STATUS Status = QUIC_STATUS_SUCCESS;
 
     pthread_attr_t Attr;
-    if (pthread_attr_init(&Attr)) {
+    int Result = pthread_attr_init(&Attr);
+    if (Result != 0) {
+        Status = (QUIC_STATUS)Result;
         QuicTraceEvent(
             LibraryErrorStatus,
             "[ lib] ERROR, %u, %s.",
-            errno,
+            Status,
             "pthread_attr_init failed");
-        return errno;
+        return Status;
     }
 
 #ifdef __GLIBC__
@@ -674,11 +676,12 @@ CxPlatThreadCreate(
     if (Config->Flags & CXPLAT_THREAD_FLAG_HIGH_PRIORITY) {
         struct sched_param Params;
         Params.sched_priority = sched_get_priority_max(SCHED_FIFO);
-        if (pthread_attr_setschedparam(&Attr, &Params)) {
+        Result = pthread_attr_setschedparam(&Attr, &Params);
+        if (Result != 0) {
             QuicTraceEvent(
                 LibraryErrorStatus,
                 "[ lib] ERROR, %u, %s.",
-                errno,
+                (QUIC_STATUS)Result,
                 "pthread_attr_setschedparam failed");
         }
     }
@@ -688,18 +691,20 @@ CxPlatThreadCreate(
     CXPLAT_THREAD_CUSTOM_CONTEXT* CustomContext =
         CXPLAT_ALLOC_NONPAGED(sizeof(CXPLAT_THREAD_CUSTOM_CONTEXT), QUIC_POOL_CUSTOM_THREAD);
     if (CustomContext == NULL) {
-        Status = QUIC_STATUS_OUT_OF_MEMORY;
         QuicTraceEvent(
             AllocFailure,
             "Allocation of '%s' failed. (%llu bytes)",
             "Custom thread context",
             sizeof(CXPLAT_THREAD_CUSTOM_CONTEXT));
+        pthread_attr_destroy(&Attr);
+        return QUIC_STATUS_OUT_OF_MEMORY;
     }
     CustomContext->Callback = Config->Callback;
     CustomContext->Context = Config->Context;
 
-    if (pthread_create(Thread, &Attr, CxPlatThreadCustomStart, CustomContext)) {
-        Status = errno;
+    Result = pthread_create(Thread, &Attr, CxPlatThreadCustomStart, CustomContext);
+    if (Result != 0) {
+        Status = (QUIC_STATUS)Result;
         QuicTraceEvent(
             LibraryErrorStatus,
             "[ lib] ERROR, %u, %s.",
@@ -718,8 +723,9 @@ CxPlatThreadCreate(
         QuicTraceLogWarning(
             PlatformThreadCreateFailed,
             "[ lib] pthread_create failed, retrying without affinitization");
-        if (pthread_create(Thread, NULL, Config->Callback, Config->Context)) {
-            Status = errno;
+        Result = pthread_create(Thread, NULL, Config->Callback, Config->Context);
+        if (Result != 0) {
+            Status = (QUIC_STATUS)Result;
             QuicTraceEvent(
                 LibraryErrorStatus,
                 "[ lib] ERROR, %u, %s.",
@@ -771,13 +777,15 @@ CxPlatThreadCreate(
 {
     QUIC_STATUS Status = QUIC_STATUS_SUCCESS;
     pthread_attr_t Attr;
-    if (pthread_attr_init(&Attr)) {
+    int Result = pthread_attr_init(&Attr);
+    if (Result != 0) {
+        Status = (QUIC_STATUS)Result;
         QuicTraceEvent(
             LibraryErrorStatus,
             "[ lib] ERROR, %u, %s.",
-            errno,
+            Status,
             "pthread_attr_init failed");
-        return errno;
+        return Status;
     }
 
     // XXX: Set processor affinity
@@ -785,17 +793,19 @@ CxPlatThreadCreate(
     if (Config->Flags & CXPLAT_THREAD_FLAG_HIGH_PRIORITY) {
         struct sched_param Params;
         Params.sched_priority = sched_get_priority_max(SCHED_FIFO);
-        if (!pthread_attr_setschedparam(&Attr, &Params)) {
+        Result = pthread_attr_setschedparam(&Attr, &Params);
+        if (Result != 0) {
             QuicTraceEvent(
                 LibraryErrorStatus,
                 "[ lib] ERROR, %u, %s.",
-                errno,
+                (QUIC_STATUS)Result,
                 "pthread_attr_setschedparam failed");
         }
     }
 
-    if (pthread_create(Thread, &Attr, Config->Callback, Config->Context)) {
-        Status = errno;
+    Result = pthread_create(Thread, &Attr, Config->Callback, Config->Context);
+    if (Result != 0) {
+        Status = (QUIC_STATUS)Result;
         QuicTraceEvent(
             LibraryErrorStatus,
             "[ lib] ERROR, %u, %s.",
