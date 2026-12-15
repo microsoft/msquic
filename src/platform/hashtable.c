@@ -151,8 +151,8 @@ Return Value:
         return 0;
     }
 
-    for (ii = (sizeof(uint32_t) * 8); ii >= 0; --ii) {
-        uint32_t TempMask = 1UL << ii;
+    for (ii = (sizeof(uint32_t) * 8) - 1; ii >= 0; --ii) {
+        uint32_t TempMask = 1U << ii;
 
         if ((Mask & TempMask) != 0) {
             *Index = ii;
