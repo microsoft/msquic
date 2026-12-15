@@ -98,7 +98,7 @@ ReadMemoryValueFromFile(
 
     errno = 0;
     Num = strtoull(Line, &EndPtr, 0);
-    if (errno != 0) {
+    if (errno != 0 || EndPtr == Line) {
         goto Done;
     }
 
@@ -197,6 +197,9 @@ FindHierarchyMount(
         }
 
         char* SeparatorChar = strstr(Line, " - ");
+        if (SeparatorChar == NULL) {
+            continue;
+        }
 
         //
         // See man page of proc to get format for /proc/self/mountinfo file
@@ -499,7 +502,7 @@ GetPhysicalMemoryLimit(
     long PageSize = sysconf(_SC_PAGE_SIZE);
     if (Pages != -1 &&  PageSize != -1)
     {
-        return Pages * PageSize;
+        return (uint64_t)Pages * (uint64_t)PageSize;
     }
 #elif HAS_SYSCTL
     int MIB[3];
