@@ -21,6 +21,12 @@ updates:
       interval: "weekly"
       day: "saturday"
 
+  - package-ecosystem: "vcpkg"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "saturday"
+
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
