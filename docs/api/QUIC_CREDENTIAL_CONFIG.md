@@ -166,6 +166,12 @@ Only valid for OpenSSL.
 
 The following flag can be set to explicitly disable AIA retrievals. Only valid on Windows.
 
+`QUIC_CREDENTIAL_FLAG_ENABLE_X25519MLKEM768` (preview)
+
+Prefer the hybrid X25519MLKEM768 key exchange group on an OpenSSL client or server. The client sends both a hybrid and a P-256 key share, which can make its ClientHello span multiple Initial packets. P-256 and X25519 remain available for interoperability. Applications that require hybrid key exchange should check [QUIC_HANDSHAKE_INFO.TlsGroup](QUIC_HANDSHAKE_INFO.md#tlsgroup) before exchanging application data.
+
+Without this flag, the OpenSSL provider offers P-256 and X25519. Loading credentials with the flag returns `QUIC_STATUS_NOT_SUPPORTED` on Schannel, QuicTLS, or an OpenSSL build without the hybrid group.
+
 #### `CertificateHash`
 
 Must **only** use with `QUIC_CREDENTIAL_TYPE_CERTIFICATE_HASH` type.

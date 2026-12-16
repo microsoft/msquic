@@ -6,6 +6,7 @@
 --*/
 
 #define _CRT_SECURE_NO_WARNINGS 1
+#define QUIC_API_ENABLE_PREVIEW_FEATURES 1
 #include "main.h"
 #include "msquic.h"
 #include "quic_tls.h"
@@ -1025,6 +1026,59 @@ TEST_F(TlsTest, HandshakeCertFromFile)
     DoHandshake(ServerContext, ClientContext);
 }
 #endif // QUIC_DISABLE_PFX_TESTS
+
+#ifdef QUIC_TEST_OPENSSL
+TEST_F(TlsTest, HandshakeHybridKeyExchange)
+{
+    for (bool ClientEnabled : {false, true}) {
+        for (bool ServerEnabled : {false, true}) {
+            SCOPED_TRACE(::testing::Message() << "Client=" << ClientEnabled << " Server=" << ServerEnabled);
+            const auto Hybrid = QUIC_CREDENTIAL_FLAG_ENABLE_X25519MLKEM768;
+            CxPlatClientSecConfig ClientConfig(
+                QUIC_CREDENTIAL_FLAG_NO_CERTIFICATE_VALIDATION |
+                (ClientEnabled ? Hybrid : QUIC_CREDENTIAL_FLAG_NONE));
+            CxPlatServerSecConfig ServerConfig(ServerEnabled ? Hybrid : QUIC_CREDENTIAL_FLAG_NONE);
+            TlsContext ServerContext, ClientContext;
+            ClientContext.InitializeClient(ClientConfig);
+            ServerContext.InitializeServer(ServerConfig);
+            DoHandshake(ServerContext, ClientContext, 256);
+
+            for (auto Tls : {ClientContext.Ptr, ServerContext.Ptr}) {
+                QUIC_HANDSHAKE_INFO Info = {};
+                uint32_t Length = sizeof(Info);
+                VERIFY_QUIC_SUCCESS(
+                    CxPlatTlsParamGet(Tls, QUIC_PARAM_TLS_HANDSHAKE_INFO, &Length, &Info));
+                EXPECT_EQ(
+                    ClientEnabled && ServerEnabled ?
+                        QUIC_TLS_GROUP_X25519MLKEM768 : QUIC_TLS_GROUP_SECP256R1,
+                    Info.TlsGroup);
+
+                // Older callers provide a buffer ending at CipherSuite.
+                Info.TlsGroup = QUIC_TLS_GROUP_UNKNOWN;
+                Length = CXPLAT_STRUCT_SIZE_THRU_FIELD(QUIC_HANDSHAKE_INFO, CipherSuite);
+                VERIFY_QUIC_SUCCESS(
+                    CxPlatTlsParamGet(Tls, QUIC_PARAM_TLS_HANDSHAKE_INFO, &Length, &Info));
+                EXPECT_EQ(QUIC_TLS_GROUP_UNKNOWN, Info.TlsGroup);
+            }
+        }
+    }
+}
+#else
+TEST_F(TlsTest, HybridKeyExchangeUnsupported)
+{
+    QUIC_CREDENTIAL_CONFIG Cred = {};
+    Cred.Flags = QUIC_CREDENTIAL_FLAG_CLIENT | QUIC_CREDENTIAL_FLAG_ENABLE_X25519MLKEM768;
+    CxPlatSecConfig Config;
+    ASSERT_EQ(
+        QUIC_STATUS_NOT_SUPPORTED,
+        CxPlatTlsSecConfigCreate(
+            &Cred,
+            CXPLAT_TLS_CREDENTIAL_FLAG_NONE,
+            &TlsContext::TlsCallbacks,
+            &Config.SecConfig,
+            CxPlatSecConfig::OnSecConfigCreateComplete));
+}
+#endif
 
 TEST_F(TlsTest, HandshakeParamInfoDefault)
 {

@@ -23,6 +23,10 @@ Any application wanting to use the preview features must declare this macro (and
 
 ## Current list of Preview features
 
+### Hybrid key exchange on OpenSSL
+
+Use [QUIC_CREDENTIAL_FLAG_ENABLE_X25519MLKEM768](api/QUIC_CREDENTIAL_CONFIG.md#flags) to opt in on a client or server.
+
 ### Reliable Reset Negotiated
 
 TODO

@@ -1790,6 +1790,19 @@ CxPlatTlsSecConfigCreate(
         CipherSuites = CipherSuiteString;
     }
 
+    //
+    // Keep the small default ClientHello for the loss and fuzz tests.
+    // Opted-in clients also send a P-256 share so a classical peer can
+    // complete the handshake without a HelloRetryRequest.
+    //
+    if (SSL_CTX_set1_groups_list(
+            SecurityConfig->SSLCtx,
+            (CredConfigFlags & QUIC_CREDENTIAL_FLAG_ENABLE_X25519MLKEM768) ?
+                "*X25519MLKEM768:*secp256r1:x25519" : "secp256r1:x25519") != 1) {
+        Status = QUIC_STATUS_NOT_SUPPORTED;
+        goto Exit;
+    }
+
     Ret =
         SSL_CTX_set_ciphersuites(
             SecurityConfig->SSLCtx,
@@ -2473,18 +2486,6 @@ CxPlatTlsInitialize(
         Status = QUIC_STATUS_OUT_OF_MEMORY;
         goto Exit;
     }
-
-    //
-    // Both the fuzzer and the HandshakeSpecificLossPattern tests have some
-    // issues with larger key shares as introduced by ML-KEM support in openssl
-    // The former doesn't expect Client/Server hellos to span multiple udp datagrams
-    // and hits a buffer space assertion failure, while the latter times out on loss
-    // recovery.  So for now mimic the key shares that schannel offers to work around
-    // that
-    //
-    // TODO: Remove this when the above tests are tolerant of addition of ML-KEM keyshares
-    //
-    SSL_set1_groups_list(TlsContext->Ssl, "secp256r1:x25519");
 
     if (!SSL_set_quic_tls_cbs(TlsContext->Ssl, OpenSslQuicDispatch, NULL)) {
         QuicTraceEvent(
@@ -3191,6 +3192,25 @@ CxPlatMapVersion(
     return QUIC_TLS_PROTOCOL_UNKNOWN;
 }
 
+static
+QUIC_TLS_GROUP
+CxPlatMapTlsGroup(
+    _In_ SSL* Ssl
+    )
+{
+    switch (SSL_get_negotiated_group(Ssl)) {
+    case NID_X9_62_prime256v1:
+        return QUIC_TLS_GROUP_SECP256R1;
+    case NID_X25519:
+        return QUIC_TLS_GROUP_X25519;
+    case TLSEXT_nid_unknown | QUIC_TLS_GROUP_X25519MLKEM768:
+        // OpenSSL returns the tagged IANA group ID for groups without a NID.
+        return QUIC_TLS_GROUP_X25519MLKEM768;
+    default:
+        return QUIC_TLS_GROUP_UNKNOWN;
+    }
+}
+
 _IRQL_requires_max_(PASSIVE_LEVEL)
 QUIC_STATUS
 CxPlatTlsParamGet(
@@ -3234,6 +3254,9 @@ CxPlatTlsParamGet(
             }
             HandshakeInfo->CipherSuite = SSL_CIPHER_get_protocol_id(Cipher);
             Status = CxPlatMapCipherSuite(HandshakeInfo);
+            if (CXPLAT_STRUCT_HAS_FIELD(QUIC_HANDSHAKE_INFO, *BufferLength, TlsGroup)) {
+                HandshakeInfo->TlsGroup = CxPlatMapTlsGroup(TlsContext->Ssl);
+            }
             break;
         }
 
