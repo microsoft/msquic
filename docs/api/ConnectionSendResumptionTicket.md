@@ -42,7 +42,9 @@ The function returns a [QUIC_STATUS](QUIC_STATUS.md). The app may use `QUIC_FAIL
 
 # Remarks
 
-**TODO**
+On OpenSSL and QuicTLS, a server requiring client authentication can resume a session only with the same loaded credentials and a client certificate from the original handshake. Reloading credentials requires a full handshake, even when the ticket keys are unchanged.
+
+A resumed handshake does not deliver a fresh client certificate. If the application needs the authenticated identity, include a binding to that identity in `ResumptionData` and check it in [QUIC_CONNECTION_EVENT_RESUMED](QUIC_CONNECTION_EVENT.md#quic_connection_event_resumed). Reject resumption if the binding is no longer valid.
 
 # See Also
 

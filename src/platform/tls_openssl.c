@@ -54,6 +54,8 @@ typedef struct CXPLAT_SEC_CONFIG {
     //
     QUIC_TICKET_KEY_CONFIG* TicketKey;
 
+    uint8_t SessionIdContext[SSL_MAX_SID_CTX_LENGTH];
+
     //
     // TLS-related callbacks for handling crypto events.
     //
@@ -70,6 +72,8 @@ typedef struct CXPLAT_SEC_CONFIG {
     CXPLAT_TLS_CREDENTIAL_FLAGS TlsFlags;
 
 } CXPLAT_SEC_CONFIG;
+
+#include "tls_openssl_session.h"
 
 //
 // @struct CXPLAT_TLS
@@ -1426,6 +1430,9 @@ CxPlatTlsOnServerSessionTicketDecrypted(
 
     uint8_t* Buffer = NULL;
     size_t Length = 0;
+    if (Session != NULL && !CxPlatTlsSessionMatches(TlsContext->SecConfig, Session)) {
+        return SSL_TICKET_RETURN_IGNORE_RENEW;
+    }
     if (Session != NULL &&
         SSL_SESSION_get0_ticket_appdata(Session, (void**)&Buffer, &Length)) {
 
@@ -1831,6 +1838,13 @@ CxPlatTlsSecConfigCreate(
 
     if (!(CredConfigFlags & QUIC_CREDENTIAL_FLAG_CLIENT)) {
         if (!(TlsCredFlags & CXPLAT_TLS_CREDENTIAL_FLAG_DISABLE_RESUMPTION)) {
+            if (CredConfigFlags & QUIC_CREDENTIAL_FLAG_REQUIRE_CLIENT_AUTHENTICATION) {
+                Status = CxPlatTlsSetSessionIdContext(SecurityConfig);
+                if (QUIC_FAILED(Status)) {
+                    goto Exit;
+                }
+            }
+
             Ret = SSL_CTX_set_max_early_data(SecurityConfig->SSLCtx, 0xFFFFFFFF);
             if (Ret != 1) {
                 QuicTraceEvent(
@@ -2970,7 +2984,9 @@ CxPlatTlsProcessCryptoData(
                     goto Exit;
                 }
             } else if ((TlsContext->SecConfig->Flags & QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED) &&
-                !TlsContext->PeerCertReceived) {
+                !TlsContext->PeerCertReceived &&
+                (!(TlsContext->SecConfig->Flags & QUIC_CREDENTIAL_FLAG_REQUIRE_CLIENT_AUTHENTICATION) ||
+                 !SSL_session_reused(TlsContext->Ssl))) {
                 QUIC_STATUS ValidationResult =
                     (!(TlsContext->SecConfig->Flags & QUIC_CREDENTIAL_FLAG_NO_CERTIFICATE_VALIDATION) &&
                     (TlsContext->SecConfig->Flags & QUIC_CREDENTIAL_FLAG_REQUIRE_CLIENT_AUTHENTICATION ||
