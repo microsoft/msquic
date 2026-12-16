@@ -289,6 +289,22 @@ cd vcpkg
 <h2 id="internal">Internal</h2>
 <p>Microsoft then has official build pipelines that run internally (private) in secure build containers to produce the official binaries. These are then signed and eventually officially released. The main pipeline may be found <a href="https://microsoft.visualstudio.com/undock/_build?definitionId=134439">here</a> (MSFT-only access required). This pipeline automatically picks up all main branch, release branch and tags from the public repo and mirrors them internally.</p>
 <p>There is an older pipeline <a href="https://mscodehub.visualstudio.com/msquic/_build?definitionId=1738">here</a>, which has <em>mostly</em> been superceded by the pipeline above. Issue <a href="https://github.com/microsoft/msquic/issues/4766">#4766</a> tracks the work to completely move things over. For instance, Linux package publishing still only functions in this older pipeline.</p>
+<h2 id="linux-build-containers">Linux build containers</h2>
+<p>The Dockerfiles under <code>.docker/</code> also serve <code>release/2.5</code> and <code>release/2.6</code>.
+They use Ubuntu's CMake packages: all supported images meet these branches' Linux
+minimum of CMake 3.16, without the Kitware repository. APT includes HTTPS support,
+and <code>build-essential</code> supplies <code>make</code>. PowerShell uses the distribution's ICU
+runtime; Ubuntu 24.04 does not need a separately downloaded <code>libicu72</code> package,
+and Ubuntu 26.04 only needs the ICU runtime, not its development headers. Linux
+OpenSSL builds use the GNU assembler rather than NASM.</p>
+<p>The vcpkg tool checkout is pinned independently of each branch's package-registry
+baseline. Keep its full Git history: resolving historical baselines and port trees
+requires more than the pinned tool commit's shallow checkout.</p>
+<p>Keep dependencies used beyond the default build: Ruby/FPM and RPM for packaging,
+Clang/cppcheck/clang-tidy for analysis, GDB and LTTng for diagnostics, Perl for TLS
+builds, and the ARM, XDP, NUMA and io_uring development packages for their respective
+build configurations. Repository helpers and <code>sudo</code> are also used by preparation
+scripts and the non-root developer container.</p>
 
 </article>
 
