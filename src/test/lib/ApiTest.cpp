@@ -3476,6 +3476,29 @@ void QuicTestConfigurationParam()
         }
     }
 
+    {
+        TestScopeLogger LogScope0("QUIC_PARAM_CONFIGURATION_CLIENT_SIGNATURE_ALGORITHMS");
+        MsQuicConfiguration Configuration(Registration, Alpn);
+        const char Algorithms[] = "mldsa44";
+        TEST_QUIC_STATUS(
+            QUIC_STATUS_INVALID_STATE,
+            MsQuic->SetParam(
+                Configuration,
+                QUIC_PARAM_CONFIGURATION_CLIENT_SIGNATURE_ALGORITHMS,
+                sizeof(Algorithms),
+                Algorithms));
+        QUIC_CREDENTIAL_CONFIG CredConfig = {};
+        CredConfig.Flags = QUIC_CREDENTIAL_FLAG_CLIENT;
+        TEST_QUIC_SUCCEEDED(Configuration.LoadCredential(&CredConfig));
+        TEST_QUIC_STATUS(
+            QUIC_STATUS_NOT_SUPPORTED,
+            MsQuic->SetParam(
+                Configuration,
+                QUIC_PARAM_CONFIGURATION_CLIENT_SIGNATURE_ALGORITHMS,
+                sizeof(Algorithms),
+                Algorithms));
+    }
+
     //
     // QUIC_PARAM_CONFIGURATION_TICKET_KEYS
     //

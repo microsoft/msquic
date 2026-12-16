@@ -12,11 +12,12 @@ set(SOURCES
     TlsTest.cpp
 )
 
-if(QUIC_TLS_LIB STREQUAL "openssl")
-    list(APPEND SOURCES TlsOpenSslTest.cpp)
-endif()
-
 add_executable(msquicplatformtest ${SOURCES})
+
+if(QUIC_TLS_LIB STREQUAL "openssl")
+    target_sources(msquicplatformtest PRIVATE TlsOpenSslTest.cpp)
+    target_compile_definitions(msquicplatformtest PRIVATE QUIC_TEST_OPENSSL=1)
+endif()
 
 target_include_directories(msquicplatformtest PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
 

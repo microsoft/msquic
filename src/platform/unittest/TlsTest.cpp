@@ -6,6 +6,7 @@
 --*/
 
 #define _CRT_SECURE_NO_WARNINGS 1
+#define QUIC_API_ENABLE_PREVIEW_FEATURES 1
 #include "main.h"
 #include "msquic.h"
 #include "quic_tls.h"
@@ -555,6 +556,47 @@ protected:
         }
 
     public:
+
+#ifdef QUIC_TEST_OPENSSL
+        void CheckCertificateRequest(uint16_t ExpectedScheme)
+        {
+            // In the first server flight, CertificateRequest follows EncryptedExtensions.
+            const uint8_t* Data = State.Buffer;
+            uint32_t Offset = State.BufferOffsetHandshake;
+            ASSERT_LE(Offset + 4, State.BufferLength);
+            ASSERT_EQ(8, Data[Offset]);
+            Offset += 4 + TlsReadUint24(Data + Offset + 1);
+            ASSERT_LE(Offset + 7, State.BufferLength);
+            ASSERT_EQ(13, Data[Offset]);
+            const uint32_t End = Offset + 4 + TlsReadUint24(Data + Offset + 1);
+            ASSERT_LE(End, State.BufferLength);
+            Offset += 4;
+            ASSERT_EQ(0, Data[Offset]); // Empty certificate_request_context.
+            ++Offset;
+            auto Read16 = [Data](uint32_t Pos) {
+                return (uint16_t)((Data[Pos] << 8) | Data[Pos + 1]);
+            };
+            ASSERT_EQ(End, Offset + 2 + Read16(Offset));
+            Offset += 2;
+            bool Found = false;
+            while (Offset < End) {
+                ASSERT_LE(Offset + 4, End);
+                const auto Type = Read16(Offset);
+                const auto Length = Read16(Offset + 2);
+                Offset += 4;
+                ASSERT_LE(Offset + Length, End);
+                if (Type == 13) { // signature_algorithms
+                    ASSERT_FALSE(Found);
+                    ASSERT_EQ(4, Length);
+                    EXPECT_EQ(2, Read16(Offset));
+                    EXPECT_EQ(ExpectedScheme, Read16(Offset + 2));
+                    Found = true;
+                }
+                Offset += Length;
+            }
+            ASSERT_TRUE(Found);
+        }
+#endif
 
         CXPLAT_TLS_RESULT_FLAGS
         ProcessData(
@@ -2136,6 +2178,77 @@ TEST_F(TlsTest, LockPerfTest)
     SetThreadAffinityMask(CurrentThread, OldAffinityMask);
 #endif
 }
+
+#ifdef QUIC_TEST_OPENSSL
+TEST_F(TlsTest, ClientSignatureAlgorithms)
+{
+    const uint32_t Param = QUIC_PARAM_CONFIGURATION_CLIENT_SIGNATURE_ALGORITHMS;
+    const char Algorithms[] = "mldsa44";
+    CxPlatServerSecConfig ServerConfig(QUIC_CREDENTIAL_FLAG_REQUIRE_CLIENT_AUTHENTICATION);
+    VERIFY_QUIC_SUCCESS(
+        CxPlatSecConfigParamSet(ServerConfig, Param, sizeof(Algorithms), Algorithms));
+
+    // The server can still sign with the fixture's conventional certificate.
+    // The client's conventional certificate cannot satisfy this request.
+    auto Cred = *ClientCertParams;
+    Cred.Flags |= QUIC_CREDENTIAL_FLAG_CLIENT;
+    CxPlatSecConfig ClientConfig;
+    ClientConfig.Load(&Cred);
+    TlsContext ServerContext, ClientContext;
+    ClientContext.InitializeClient(ClientConfig);
+    ServerContext.InitializeServer(ServerConfig);
+    ASSERT_EQ(QUIC_STATUS_INVALID_STATE,
+        CxPlatSecConfigParamSet(ServerConfig, Param, sizeof(Algorithms), Algorithms));
+    ASSERT_TRUE(ClientContext.ProcessData(nullptr) & CXPLAT_TLS_RESULT_DATA);
+    ASSERT_TRUE(ServerContext.ProcessData(&ClientContext.State) & CXPLAT_TLS_RESULT_DATA);
+    ServerContext.CheckCertificateRequest(0x0904); // mldsa44
+    ASSERT_TRUE(ClientContext.ProcessData(&ServerContext.State) & CXPLAT_TLS_RESULT_HANDSHAKE_COMPLETE);
+    ASSERT_TRUE(ServerContext.ProcessData(&ClientContext.State, DefaultFragmentSize, true) & CXPLAT_TLS_RESULT_ERROR);
+    EXPECT_EQ(CXPLAT_TLS_ALERT_CODE_REQUIRED_CERTIFICATE, ServerContext.State.AlertCode);
+}
+
+TEST_F(TlsTest, ClientSignatureAlgorithmsValidation)
+{
+    const uint32_t Param = QUIC_PARAM_CONFIGURATION_CLIENT_SIGNATURE_ALGORITHMS;
+    const char Algorithms[] = "rsa_pss_rsae_sha256:ecdsa_secp256r1_sha256";
+    CxPlatClientSecConfig ClientConfig;
+    CxPlatServerSecConfig NoClientAuth;
+    EXPECT_EQ(QUIC_STATUS_NOT_SUPPORTED,
+        CxPlatSecConfigParamSet(ClientConfig, Param, sizeof(Algorithms), Algorithms));
+    EXPECT_EQ(QUIC_STATUS_NOT_SUPPORTED,
+        CxPlatSecConfigParamSet(NoClientAuth, Param, sizeof(Algorithms), Algorithms));
+
+    CxPlatServerSecConfig ServerConfig(
+        QUIC_CREDENTIAL_FLAG_REQUIRE_CLIENT_AUTHENTICATION |
+        QUIC_CREDENTIAL_FLAG_DEFER_CERTIFICATE_VALIDATION |
+        QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED);
+    VERIFY_QUIC_SUCCESS(
+        CxPlatSecConfigParamSet(ServerConfig, Param, sizeof(Algorithms), Algorithms));
+    EXPECT_EQ(QUIC_STATUS_INVALID_PARAMETER,
+        CxPlatSecConfigParamSet(ServerConfig, Param, sizeof(Algorithms) - 1, Algorithms));
+    const char EmbeddedNull[] = "mldsa44\0rsa_pss_rsae_sha256";
+    EXPECT_EQ(QUIC_STATUS_INVALID_PARAMETER,
+        CxPlatSecConfigParamSet(ServerConfig, Param, sizeof(EmbeddedNull), EmbeddedNull));
+    EXPECT_EQ(QUIC_STATUS_INVALID_PARAMETER,
+        CxPlatSecConfigParamSet(ServerConfig, Param, sizeof(""), ""));
+    EXPECT_EQ(QUIC_STATUS_INVALID_PARAMETER,
+        CxPlatSecConfigParamSet(ServerConfig, Param, sizeof("unknown"), "unknown"));
+    const char Optional[] = "?unknown:mldsa44";
+    EXPECT_EQ(QUIC_STATUS_INVALID_PARAMETER,
+        CxPlatSecConfigParamSet(ServerConfig, Param, sizeof(Optional), Optional));
+
+    auto Cred = *ClientCertParams;
+    Cred.Flags |= QUIC_CREDENTIAL_FLAG_CLIENT;
+    CxPlatSecConfig ClientWithCert;
+    ClientWithCert.Load(&Cred);
+    TlsContext ServerContext, ClientContext;
+    ClientContext.InitializeClient(ClientWithCert);
+    ServerContext.InitializeServer(ServerConfig);
+    ServerContext.ExpectedValidationStatus = QUIC_STATUS_CERT_UNTRUSTED_ROOT;
+    DoHandshake(ServerContext, ClientContext);
+    ASSERT_TRUE(ServerContext.ReceivedPeerCertificate);
+}
+#endif
 
 TEST_F(TlsTest, ClientCertificateFailValidation)
 {

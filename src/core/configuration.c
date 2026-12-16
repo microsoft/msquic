@@ -550,6 +550,19 @@ QuicConfigurationParamSet(
 
         return QUIC_STATUS_SUCCESS;
 
+    case QUIC_PARAM_CONFIGURATION_CLIENT_SIGNATURE_ALGORITHMS:
+
+        if (Configuration->SecurityConfig == NULL) {
+            return QUIC_STATUS_INVALID_STATE;
+        }
+
+        return
+            CxPlatSecConfigParamSet(
+                Configuration->SecurityConfig,
+                Param,
+                BufferLength,
+                Buffer);
+
     case QUIC_PARAM_CONFIGURATION_TICKET_KEYS:
 
         if (Buffer == NULL ||
