@@ -16,6 +16,7 @@
 #pragma warning(pop)
 #endif
 #include <fcntl.h>
+#include <string>
 
 #ifdef QUIC_CLOG
 #include "TlsTest.cpp.clog.h"
@@ -32,6 +33,47 @@ const QUIC_HKDF_LABELS HkdfLabels = { "quic key", "quic iv", "quic hp", "quic ku
 
 bool IsWindows2019() { return OsRunner && strcmp(OsRunner, "windows-2019") == 0; }
 bool IsWindows2022() { return OsRunner && strcmp(OsRunner, "windows-2022") == 0; }
+
+#ifdef QUIC_ENABLE_CA_CERTIFICATE_FILE_TESTS
+class ScopedEnvironmentVariable {
+public:
+
+    ScopedEnvironmentVariable(
+        _In_z_ const char* Name,
+        _In_z_ const char* Value
+        ) : Name(Name)
+    {
+        const char* ValueBeforeSet = getenv(Name);
+        if (ValueBeforeSet != nullptr) {
+            OriginalValue = ValueBeforeSet;
+            HadOriginalValue = true;
+        }
+        SetSucceeded = setenv(Name, Value, 1) == 0;
+    }
+
+    ~ScopedEnvironmentVariable()
+    {
+        if (HadOriginalValue) {
+            setenv(Name, OriginalValue.c_str(), 1);
+        } else {
+            unsetenv(Name);
+        }
+    }
+
+    ScopedEnvironmentVariable(const ScopedEnvironmentVariable&) = delete;
+    ScopedEnvironmentVariable& operator=(const ScopedEnvironmentVariable&) = delete;
+    ScopedEnvironmentVariable(ScopedEnvironmentVariable&&) = delete;
+    ScopedEnvironmentVariable& operator=(ScopedEnvironmentVariable&&) = delete;
+
+    bool IsSet() const { return SetSucceeded; }
+
+private:
+    const char* Name {nullptr};
+    std::string OriginalValue {};
+    bool HadOriginalValue {false};
+    bool SetSucceeded {false};
+};
+#endif
 
 struct TlsTest : public ::testing::TestWithParam<bool>
 {
@@ -295,6 +337,16 @@ protected:
 
         uint32_t ExpectedErrorFlags {0};
         QUIC_STATUS ExpectedValidationStatus {QUIC_STATUS_SUCCESS};
+
+        void ExpectUntrustedCertificate()
+        {
+#ifdef _WIN32
+            ExpectedValidationStatus = QUIC_STATUS_CERT_UNTRUSTED_ROOT;
+            ExpectedErrorFlags = CERT_TRUST_IS_UNTRUSTED_ROOT;
+#else
+            ExpectedValidationStatus = QUIC_STATUS_TLS_ERROR;
+#endif
+        }
 
         TlsContext() {
             CxPlatZeroMemory(&State, sizeof(State));
@@ -1278,6 +1330,71 @@ TEST_F(TlsTest, HandshakeResumptionRejection)
     ASSERT_EQ((uint32_t)0, ServerContext2.ReceivedSessionTicket.Length); // TODO - Refactor to send non-zero length ticket
 }
 
+#ifndef QUIC_DISABLE_PFX_TESTS
+TEST_F(TlsTest, HandshakeResumesWhenCachedCertificateMatchesServerName)
+{
+    ASSERT_NE(nullptr, CertParamsFromFile);
+    CxPlatSecConfig ServerConfig;
+    ServerConfig.Load(CertParamsFromFile);
+    CxPlatClientSecConfig ClientConfig(
+        QUIC_CREDENTIAL_FLAG_DEFER_CERTIFICATE_VALIDATION |
+        QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED);
+
+    for (const char* ServerName : {"localhost", "127.0.0.1", "::1"}) {
+        SCOPED_TRACE(ServerName);
+        TlsContext ServerContext, ClientContext;
+        ClientContext.ExpectUntrustedCertificate();
+        ClientContext.InitializeClient(ClientConfig, false, 64, nullptr, ServerName);
+        ServerContext.InitializeServer(ServerConfig);
+        DoHandshake(ServerContext, ClientContext, DefaultFragmentSize, true);
+        ASSERT_NE(nullptr, ClientContext.ReceivedSessionTicket.Buffer);
+        ASSERT_NE((uint32_t)0, ClientContext.ReceivedSessionTicket.Length);
+
+        TlsContext ServerContext2, ClientContext2;
+        ClientContext2.InitializeClient(
+            ClientConfig, false, 64, &ClientContext.ReceivedSessionTicket, ServerName);
+        ServerContext2.InitializeServer(ServerConfig);
+        DoHandshake(ServerContext2, ClientContext2);
+        ASSERT_TRUE(ClientContext2.State.SessionResumed);
+        ASSERT_TRUE(ServerContext2.State.SessionResumed);
+        ASSERT_FALSE(ClientContext2.ReceivedPeerCertificate);
+    }
+}
+
+TEST_F(TlsTest, HandshakeFallsBackWhenCachedCertificateDoesNotMatchServerName)
+{
+    ASSERT_NE(nullptr, CertParamsFromFile);
+    CxPlatSecConfig ServerConfig;
+    ServerConfig.Load(CertParamsFromFile);
+    CxPlatClientSecConfig ClientConfig(
+        QUIC_CREDENTIAL_FLAG_DEFER_CERTIFICATE_VALIDATION |
+        QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED);
+
+    for (const char* ServerName : {"not-localhost", "192.0.2.1", "2001:db8::1"}) {
+        SCOPED_TRACE(ServerName);
+        TlsContext ServerContext, ClientContext;
+        ClientContext.ExpectUntrustedCertificate();
+        ClientContext.InitializeClient(ClientConfig);
+        ServerContext.InitializeServer(ServerConfig);
+        DoHandshake(ServerContext, ClientContext, DefaultFragmentSize, true);
+        ASSERT_NE(nullptr, ClientContext.ReceivedSessionTicket.Buffer);
+        ASSERT_NE((uint32_t)0, ClientContext.ReceivedSessionTicket.Length);
+
+        TlsContext ServerContext2, ClientContext2;
+        ClientContext2.ExpectUntrustedCertificate();
+        ClientContext2.InitializeClient(
+            ClientConfig, false, 64, &ClientContext.ReceivedSessionTicket, ServerName);
+        ServerContext2.InitializeServer(ServerConfig);
+        DoHandshake(ServerContext2, ClientContext2);
+        ASSERT_FALSE(ClientContext2.State.SessionResumed);
+        ASSERT_FALSE(ServerContext2.State.SessionResumed);
+        ASSERT_TRUE(ClientContext2.ReceivedPeerCertificate);
+        ASSERT_TRUE(ClientContext2.State.HandshakeComplete);
+        ASSERT_EQ(nullptr, ClientContext2.State.WriteKeys[QUIC_PACKET_KEY_0_RTT]);
+    }
+}
+#endif // QUIC_DISABLE_PFX_TESTS
+
 TEST_F(TlsTest, HandshakeResumptionClientDisabled)
 {
     CxPlatClientSecConfig ClientConfig(
@@ -2060,6 +2177,34 @@ TEST_F(TlsTest, ClientCertificateDeferValidationCa)
     ClientContext.InitializeClient(ClientConfig);
     ServerContext.InitializeServer(ServerConfig);
     DoHandshake(ServerContext, ClientContext);
+}
+
+TEST_F(TlsTest, ClientCertificateDefaultStoreRejectedWithCaFile)
+{
+    // Make the client's CA trusted by OpenSSL's default store so rejection
+    // proves that the explicit CA file excludes default trust anchors.
+    ScopedEnvironmentVariable DefaultCaFile(
+        "SSL_CERT_FILE",
+        ClientCaCertificateFile);
+    ASSERT_TRUE(DefaultCaFile.IsSet());
+
+    CxPlatSecConfig ClientConfig;
+    ClientConfig.Load(CaClientCertParams);
+
+    QUIC_CREDENTIAL_CONFIG ServerCredConfig = *CaSelfSignedCertParams;
+    ServerCredConfig.Flags =
+        CaSelfSignedCertParamsFlags |
+        QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE |
+        QUIC_CREDENTIAL_FLAG_REQUIRE_CLIENT_AUTHENTICATION;
+    ServerCredConfig.CaCertificateFile = ServerCaCertificateFile;
+
+    CxPlatSecConfig ServerConfig;
+    ServerConfig.Load(&ServerCredConfig);
+
+    TlsContext ServerContext, ClientContext;
+    ClientContext.InitializeClient(ClientConfig);
+    ServerContext.InitializeServer(ServerConfig);
+    DoHandshake(ServerContext, ClientContext, DefaultFragmentSize, false, true);
 }
 #endif
 

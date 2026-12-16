@@ -1,5 +1,5 @@
 # Stage 1: Base image
-FROM ubuntu:22.04@sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc AS base
+FROM ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb AS base
 
 LABEL org.opencontainers.image.source=https://github.com/microsoft/msquic
 
@@ -8,25 +8,24 @@ ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-c"]
 
 RUN apt-get update && apt-get install --no-install-recommends -y \
-    apt-transport-https \
     ca-certificates \
     gnupg \
     software-properties-common \
     wget && \
-    wget -O - https://apt.kitware.com/keys/kitware-archive-latest.asc 2>/dev/null | gpg --dearmor - | tee /etc/apt/trusted.gpg.d/kitware.gpg >/dev/null && \
-    apt-add-repository 'deb https://apt.kitware.com/ubuntu/ jammy main' && \
     apt-add-repository ppa:lttng/stable-2.13 && \
     apt-get update && \
     apt-get install -y tzdata \
     build-essential \
     cmake \
     clang \
+    curl \
     git \
-    make \
+    zip \
+    unzip \
+    tar \
     sudo \
     lttng-tools \
     perl \
-    nasm \
     ruby \
     ruby-dev \
     rpm \
@@ -39,12 +38,19 @@ RUN apt-get update && apt-get install --no-install-recommends -y \
     liburing-dev \
     && rm -rf /var/lib/apt/lists/*
 
+ENV VCPKG_ROOT=/opt/vcpkg
+
+# vcpkg 2026.10.16: pin the tool independently of the project's package-registry baseline.
+RUN git clone --no-checkout https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" \
+    && git -C "$VCPKG_ROOT" checkout --detach 9eec002df1cd109f8f104cd966a763daf9751489 \
+    && "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+
 RUN gem install fpm
 RUN wget -q https://packages.microsoft.com/config/ubuntu/22.04/packages-microsoft-prod.deb -O packages-microsoft-prod.deb && \
-    sudo dpkg -i packages-microsoft-prod.deb && \
-    sudo add-apt-repository universe && \
-    sudo apt-get update -y && \
-    sudo apt-get install -y \
+    dpkg -i packages-microsoft-prod.deb && \
+    rm packages-microsoft-prod.deb && \
+    apt-get update -y && \
+    apt-get install -y \
         # INSTALL POWERSHELl
         powershell \
     && rm -rf /var/lib/apt/lists/*
@@ -54,8 +60,7 @@ RUN git config --global safe.directory '*'
 # Stage 2-1: dependencies for xdp-build
 FROM base AS xdp-build
 
-RUN apt-get update -y && apt-get install -y \
-    && echo "deb [arch=amd64] http://us.archive.ubuntu.com/ubuntu noble main" > /etc/apt/sources.list.d/xdp.list \
+RUN echo "deb [arch=amd64] http://us.archive.ubuntu.com/ubuntu noble main" > /etc/apt/sources.list.d/xdp.list \
     && apt-get update -y && apt-get install --no-install-recommends -y -t noble \
     libnl-3-dev \
     libnl-genl-3-dev \

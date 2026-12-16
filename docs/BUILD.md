@@ -294,3 +294,23 @@ Microsoft then has official build pipelines that run internally (private) in sec
 
 There is an older pipeline [here](https://mscodehub.visualstudio.com/msquic/_build?definitionId=1738), which has _mostly_ been superceded by the pipeline above. Issue [#4766](https://github.com/microsoft/msquic/issues/4766) tracks the work to completely move things over. For instance, Linux package publishing still only functions in this older pipeline.
 
+## Linux build containers
+
+The Dockerfiles under `.docker/` also serve `release/2.5` and `release/2.6`.
+They use Ubuntu's CMake packages: all supported images meet these branches' Linux
+minimum of CMake 3.16, without the Kitware repository. APT includes HTTPS support,
+and `build-essential` supplies `make`. PowerShell uses the distribution's ICU
+runtime; Ubuntu 24.04 does not need a separately downloaded `libicu72` package,
+and Ubuntu 26.04 only needs the ICU runtime, not its development headers. Linux
+OpenSSL builds use the GNU assembler rather than NASM.
+
+The vcpkg tool checkout is pinned independently of each branch's package-registry
+baseline. Keep its full Git history: resolving historical baselines and port trees
+requires more than the pinned tool commit's shallow checkout.
+
+Keep dependencies used beyond the default build: Ruby/FPM and RPM for packaging,
+Clang/cppcheck/clang-tidy for analysis, GDB and LTTng for diagnostics, Perl for TLS
+builds, and the ARM, XDP, NUMA and io_uring development packages for their respective
+build configurations. Repository helpers and `sudo` are also used by preparation
+scripts and the non-root developer container.
+

@@ -2210,6 +2210,70 @@ TEST_F(BbrTest_DeepTest, ProbeBw_HighGainSuppressesCycleAdvance)
 
 
 //
+// Test: PROBE_BW - Gain Cycle Waits for MinRtt Before Advancing
+// Scenario: Drives to PROBE_BW and advances to a neutral-gain phase (PacingGain ==
+// GAIN_UNIT, index 2..6), where neither the high-gain suppression nor the drain-gain
+// override applies, so only the elapsed-time check can advance the cycle. An ACK
+// arriving after MinRtt / 2 must leave PacingCycleIndex and CycleStart unchanged; an
+// ACK arriving after more than a full MinRtt must advance the cycle.
+//
+TEST_F(BbrTest_DeepTest, ProbeBw_CycleWaitsForMinRtt)
+{
+    InitializeWithDefaults();
+
+    uint64_t TimeNow = DriveToBtlbwFound();
+    ASSERT_EQ(Bbr->BbrState, (uint32_t)BBR_STATE_PROBE_BW);
+
+    // Advance to a neutral-gain phase (index 2..6) whose successor is neutral too.
+    // HasLoss=TRUE forces the cycle past the high-gain index 0 and the drain-gain
+    // index 1. 8 is GAIN_CYCLE_LENGTH in bbr.c.
+    uint64_t LargestAck = 300;
+    uint64_t LargestSent = 310;
+    while (Bbr->PacingCycleIndex < 2 || Bbr->PacingCycleIndex > 6) {
+        TimeNow += Bbr->MinRtt + 1000;
+        CC->QuicCongestionControlOnDataSent(CC, 1200);
+        QUIC_ACK_EVENT Ack = MakeBbrAckEvent(TimeNow, LargestAck, LargestSent, 1200, 50000, 45000, TRUE);
+        Ack.HasLoss = TRUE;
+        CC->QuicCongestionControlOnDataAcknowledged(CC, &Ack);
+        LargestAck += 10;
+        LargestSent += 10;
+    }
+
+    ASSERT_GE(Bbr->PacingCycleIndex, (uint32_t)2);
+    ASSERT_LE(Bbr->PacingCycleIndex, (uint32_t)6);
+    ASSERT_EQ(Bbr->PacingGain, (uint32_t)256); // GAIN_UNIT
+
+    const uint32_t CycleIndexBefore = Bbr->PacingCycleIndex;
+    const uint64_t CycleStartBefore = Bbr->CycleStart;
+    const uint64_t MinRtt = Bbr->MinRtt;
+    ASSERT_GT(MinRtt, (uint64_t)0);
+
+    // Half an RTT after CycleStart: 0 < elapsed <= MinRtt, so the cycle must hold.
+    TimeNow += MinRtt / 2;
+    CC->QuicCongestionControlOnDataSent(CC, 1200);
+    QUIC_ACK_EVENT EarlyAck = MakeBbrAckEvent(TimeNow, LargestAck, LargestSent, 1200, 50000, 45000, TRUE);
+    EarlyAck.HasLoss = FALSE;
+    CC->QuicCongestionControlOnDataAcknowledged(CC, &EarlyAck);
+
+    ASSERT_EQ(Bbr->PacingCycleIndex, CycleIndexBefore);
+    ASSERT_EQ(Bbr->PacingGain, (uint32_t)256);
+    ASSERT_EQ(Bbr->CycleStart, CycleStartBefore);
+
+    // More than a full MinRtt after CycleStart: the cycle advances exactly one phase.
+    TimeNow += MinRtt / 2 + 1000;
+    LargestAck += 10;
+    LargestSent += 10;
+    CC->QuicCongestionControlOnDataSent(CC, 1200);
+    QUIC_ACK_EVENT LateAck = MakeBbrAckEvent(TimeNow, LargestAck, LargestSent, 1200, 50000, 45000, TRUE);
+    LateAck.HasLoss = FALSE;
+    CC->QuicCongestionControlOnDataAcknowledged(CC, &LateAck);
+
+    ASSERT_EQ(Bbr->PacingCycleIndex, (CycleIndexBefore + 1) % 8);
+    ASSERT_EQ(Bbr->PacingGain, (uint32_t)256);
+}
+
+
+//
 // Test: SetExemption - Setting to Zero Clears Exemptions
 // Scenario: Sets exemptions to 5, then sets to 0 to verify clearing works.
 //

@@ -57,8 +57,8 @@ bool IsWindows2025() { return OsRunner && strcmp(OsRunner, "windows-2025") == 0;
 
 class QuicTestEnvironment : public ::testing::Environment {
     QuicDriverService DriverService;
-    const QUIC_CREDENTIAL_CONFIG* SelfSignedCertParams;
-    const QUIC_CREDENTIAL_CONFIG* ClientCertParams;
+    const QUIC_CREDENTIAL_CONFIG* SelfSignedCertParams {};
+    const QUIC_CREDENTIAL_CONFIG* ClientCertParams {};
     CxPlatWatchdog* watchdog {nullptr};
 public:
     void SetUp() override {
@@ -213,8 +213,12 @@ public:
             }
         }
 #endif
-        CxPlatFreeSelfSignedCert(SelfSignedCertParams);
-        CxPlatFreeSelfSignedCert(ClientCertParams);
+        if (SelfSignedCertParams != nullptr) {
+            CxPlatFreeSelfSignedCert(SelfSignedCertParams);
+        }
+        if (ClientCertParams != nullptr) {
+            CxPlatFreeSelfSignedCert(ClientCertParams);
+        }
 
         CxPlatWorkerPoolDelete(WorkerPool, CXPLAT_WORKER_POOL_REF_TOOL);
         CxPlatUninitialize();
@@ -1469,6 +1473,23 @@ TEST_P(WithAcceptTicket, CustomTicketValidationAfterShutdown) {
         ASSERT_TRUE(InvokeKernelTest(FUNC(QuicTestCustomTicketValidationAfterShutdown), GetParam()));
     } else {
         QuicTestCustomTicketValidationAfterShutdown(GetParam());
+    }
+}
+
+//
+// Accept verifies queued early data is delivered after the pending ticket
+// decision succeeds. Reject verifies the reliable payload is delivered after
+// a full handshake without the 0-RTT indication.
+//
+TEST_P(WithAcceptTicket, DeferredTicketValidationData) {
+    TestLogger Logger("QuicTestDeferredTicketValidationData");
+#ifdef QUIC_DISABLE_0RTT_TESTS
+    GTEST_SKIP_("The configured TLS provider does not support 0-RTT.");
+#endif
+    if (TestingKernelMode) {
+        ASSERT_TRUE(InvokeKernelTest(FUNC(QuicTestDeferredTicketValidationData), GetParam()));
+    } else {
+        QuicTestDeferredTicketValidationData(GetParam());
     }
 }
 

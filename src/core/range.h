@@ -5,23 +5,17 @@
 
 --*/
 
+#pragma once
+
+#include "range_array.h"
+#include "range_tiered.h"
+
 #if defined(__cplusplus)
 extern "C" {
 #endif
 
 #define QUIC_RANGE_NO_MAX_ALLOC_SIZE    UINT32_MAX
 #define QUIC_RANGE_USE_BINARY_SEARCH    1
-
-#define QUIC_RANGE_INITIAL_SUB_COUNT    8
-
-typedef struct QUIC_SUBRANGE {
-
-    uint64_t Low;
-    uint64_t Count;
-
-} QUIC_SUBRANGE;
-
-CXPLAT_STATIC_ASSERT(IS_POWER_OF_TWO(sizeof(QUIC_SUBRANGE)), "Must be power of two");
 
 typedef struct QUIC_RANGE_SEARCH_KEY {
 
@@ -30,49 +24,62 @@ typedef struct QUIC_RANGE_SEARCH_KEY {
 
 } QUIC_RANGE_SEARCH_KEY;
 
-//
-// Returns the largest value in a subrange.
-//
-QUIC_INLINE
-uint64_t
-QuicRangeGetHigh(
-    _In_ const QUIC_SUBRANGE* const Sub
-    )
-{
-    return Sub->Low + Sub->Count - 1;
-}
+typedef uint8_t QUIC_RANGE_MODE;
+typedef uint8_t QUIC_RANGE_MODE_MASK;
+
+enum QUIC_RANGE_MODE_VALUE {
+
+    QUIC_RANGE_MODE_NONE =   0x00U,
+    QUIC_RANGE_MODE_ARRAY =  0x01U,
+    QUIC_RANGE_MODE_TIERED = 0x02U
+
+};
 
 typedef struct QUIC_RANGE {
 
     //
-    // Array of subranges that represent the set of intervals.
+    // Active backing storage.
     //
-    _Field_size_(AllocLength)
-    QUIC_SUBRANGE* SubRanges;
+    union {
+        QUIC_RANGE_ARRAY Array;
+        QUIC_RANGE_TIERED* Tiered;
+    };
 
     //
-    // The number of currently used subranges in the 'SubRanges' array.
-    //
-    uint32_t UsedLength;
-
-    //
-    // The number of allocated subranges in the 'SubRanges' array.
-    //
-    _Field_range_(1, QUIC_MAX_RANGE_ALLOC_SIZE)
-    uint32_t AllocLength;
-
-    //
-    // The maximum allocation byte count for the 'SubRanges' array.
+    // The maximum allocation byte count for the active representation.
     //
     _Field_range_(sizeof(QUIC_SUBRANGE), sizeof(QUIC_SUBRANGE) * QUIC_MAX_RANGE_ALLOC_SIZE)
     uint32_t MaxAllocSize;
 
     //
-    // Allocates a number of subranges along with the parent object.
+    // Identifies which union member owns the active backing storage.
     //
-    QUIC_SUBRANGE PreAllocSubRanges[QUIC_RANGE_INITIAL_SUB_COUNT];
+    QUIC_RANGE_MODE Mode;
+
+    //
+    // Identifies the backing-storage representations permitted for this range.
+    //
+    QUIC_RANGE_MODE_MASK AllowedModes;
 
 } QUIC_RANGE;
+
+//
+// Returns TRUE when the active representation has initialized storage.
+//
+QUIC_INLINE
+BOOLEAN
+QuicRangeIsInitialized(
+    _In_ const QUIC_RANGE* Range
+    )
+{
+    if (Range->Mode == QUIC_RANGE_MODE_ARRAY) {
+        return Range->Array.SubRanges != NULL;
+    }
+    if (Range->Mode == QUIC_RANGE_MODE_TIERED) {
+        return Range->Tiered != NULL;
+    }
+    return FALSE;
+}
 
 //
 // Returns the number of subranges in the range.
@@ -83,7 +90,10 @@ QuicRangeSize(
     _In_ const QUIC_RANGE * const Range
     )
 {
-    return Range->UsedLength;
+    return
+        Range->Mode == QUIC_RANGE_MODE_TIERED ?
+            QuicRangeTieredSize(Range->Tiered) :
+            QuicRangeArraySize(&Range->Array);
 }
 
 //
@@ -96,7 +106,11 @@ QuicRangeGet(
     _In_ uint32_t Index
     )
 {
-    return &Range->SubRanges[Index];
+    // Mode selects the valid backing-storage union member.
+    if (Range->Mode == QUIC_RANGE_MODE_TIERED) {
+        return QuicRangeTieredGet(Range->Tiered, Index);
+    }
+    return QuicRangeArrayGet(&Range->Array, Index);
 }
 
 //
@@ -110,7 +124,7 @@ QuicRangeGetSafe(
     _In_ uint32_t Index
     )
 {
-    return Index < QuicRangeSize(Range) ? &Range->SubRanges[Index] : NULL;
+    return Index < QuicRangeSize(Range) ? QuicRangeGet(Range, Index) : NULL;
 }
 
 //
@@ -161,9 +175,9 @@ QuicRangeSearch(
     _In_ const QUIC_RANGE_SEARCH_KEY* Key
     )
 {
-    uint32_t Num = Range->UsedLength;
+    uint32_t Num = QuicRangeSize(Range);
     uint32_t Lo = 0;
-    uint32_t Hi = Range->UsedLength - 1;
+    uint32_t Hi = Num - 1;
     uint32_t Mid = 0;
     int Result = 0;
 
@@ -230,7 +244,7 @@ QuicRangeSearch(
 
 //
 // Returns the index of the subrange containing Value, or the next subrange.
-// Returns Range->UsedLength if no such subrange exists.
+// Returns QuicRangeSize(Range) if no such subrange exists.
 //
 QUIC_INLINE
 uint32_t
@@ -252,6 +266,7 @@ _IRQL_requires_max_(DISPATCH_LEVEL)
 void
 QuicRangeInitialize(
     _In_ uint32_t MaxAllocSize,
+    _In_ QUIC_RANGE_MODE_MASK AllowedModes,
     _Out_ QUIC_RANGE* Range
     );
 
@@ -319,8 +334,11 @@ QuicRangeAddRange(
     );
 
 //
-// Removes a number of subranges from the range. Returns TRUE if the list was
-// shrunk (reallocated) because of the removal operation.
+// Removes Count subranges starting at Index.
+// Always treat pointers to records originally at or after Index as invalid.
+// A return value of TRUE means pointers before Index may also be invalidated; FALSE preserves them.
+// Array mode returns TRUE on reallocation. Tiered mode always returns TRUE
+// because local shifts can move records before Index without reallocating.
 //
 _IRQL_requires_max_(DISPATCH_LEVEL)
 BOOLEAN

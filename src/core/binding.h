@@ -520,9 +520,9 @@ QuicRetryTokenDecrypt(
     )
 {
 #ifdef __cplusplus
-    QUIC_PARTITION* Partition = &MsQuicLib.Partitions[Packet->_.PartitionIndex];
+    QUIC_PARTITION* Partition = &MsQuicLib.Partitions[Packet->_.PartitionIndex % MsQuicLib.PartitionCount];
 #else
-    QUIC_PARTITION* Partition = &MsQuicLib.Partitions[Packet->PartitionIndex];
+    QUIC_PARTITION* Partition = &MsQuicLib.Partitions[Packet->PartitionIndex % MsQuicLib.PartitionCount];
 #endif
     //
     // Copy the token locally so as to not effect the original packet buffer,

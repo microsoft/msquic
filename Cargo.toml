@@ -68,10 +68,12 @@ include = [
     "/src/**/*.rs",
     "/src/bin",
     "/src/core",
+    "!/src/core/unittest",
     "/src/inc",
     "/src/generated",
     "/src/manifest",
     "/src/platform",
+    "!/src/platform/unittest",
     "/THIRD-PARTY-NOTICES",
 ]
 
@@ -104,6 +106,6 @@ bindgen = { version = "0.73", optional = true }
 [dependencies]
 bitflags = "2.9"
 libc = "0.2"
-c-types = "6.0"
+c-types = "7.0"
 dtor = "1.0"
 socket2 = "0.6"

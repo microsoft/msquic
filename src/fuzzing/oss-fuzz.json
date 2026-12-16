@@ -1,0 +1,7 @@
+{
+  "targets": [
+    {"name": "fuzz"},
+    {"name": "spinquic"},
+    {"name": "datapath_raw_fuzz"}
+  ]
+}

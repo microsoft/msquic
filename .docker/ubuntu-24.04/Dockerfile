@@ -1,5 +1,5 @@
 # Stage 1: Base image
-FROM ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852 AS base
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS base
 
 LABEL org.opencontainers.image.source=https://github.com/microsoft/msquic
 
@@ -8,25 +8,24 @@ ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-c"]
 
 RUN apt-get update && apt-get install --no-install-recommends -y \
-    apt-transport-https \
     ca-certificates \
     gnupg \
     software-properties-common \
     wget && \
-    wget -O - https://apt.kitware.com/keys/kitware-archive-latest.asc 2>/dev/null | gpg --dearmor - | tee /etc/apt/trusted.gpg.d/kitware.gpg >/dev/null && \
-    apt-add-repository 'deb https://apt.kitware.com/ubuntu/ jammy main' && \
     apt-add-repository ppa:lttng/stable-2.13 && \
     apt-get update && \
     apt-get install -y tzdata \
     build-essential \
     cmake \
     clang \
+    curl \
     git \
-    make \
+    zip \
+    unzip \
+    tar \
     sudo \
     lttng-tools \
     perl \
-    nasm \
     ruby \
     ruby-dev \
     rpm \
@@ -39,15 +38,19 @@ RUN apt-get update && apt-get install --no-install-recommends -y \
     liburing-dev \
     && rm -rf /var/lib/apt/lists/*
 
+ENV VCPKG_ROOT=/opt/vcpkg
+
+# vcpkg 2026.10.16: pin the tool independently of the project's package-registry baseline.
+RUN git clone --no-checkout https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" \
+    && git -C "$VCPKG_ROOT" checkout --detach 9eec002df1cd109f8f104cd966a763daf9751489 \
+    && "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+
 RUN gem install fpm
-RUN wget -q https://launchpad.net/ubuntu/+archive/primary/+files/libicu72_72.1-3ubuntu3_amd64.deb \
-    && dpkg -i ./libicu72_72.1-3ubuntu3_amd64.deb \
-    && rm ./libicu72_72.1-3ubuntu3_amd64.deb \
-    && wget -q https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -O packages-microsoft-prod.deb && \
-    sudo dpkg -i packages-microsoft-prod.deb && \
-    sudo add-apt-repository universe && \
-    sudo apt-get update -y && \
-    sudo apt-get install -y \
+RUN wget -q https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -O packages-microsoft-prod.deb && \
+    dpkg -i packages-microsoft-prod.deb && \
+    rm packages-microsoft-prod.deb && \
+    apt-get update -y && \
+    apt-get install -y \
         # INSTALL POWERSHELl
         powershell \
     && rm -rf /var/lib/apt/lists/*

@@ -38,8 +38,16 @@ TEST_P(AckFrameTest, AckFrameEncodeDecode)
 
     CxPlatZeroMemory(Buffer, sizeof(Buffer));
 
-    QuicRangeInitialize(QUIC_MAX_RANGE_DECODE_ACKS, &AckRange);
-    QuicRangeInitialize(QUIC_MAX_RANGE_DECODE_ACKS, &DecodedAckRange);
+    // Array-only: the encoded test range uses the 256-subrange ACK cap.
+    QuicRangeInitialize(
+        QUIC_MAX_RANGE_DECODE_ACKS,
+        QUIC_RANGE_MODE_ARRAY,
+        &AckRange);
+    // Array-only: the decoded test range uses the 256-subrange ACK cap.
+    QuicRangeInitialize(
+        QUIC_MAX_RANGE_DECODE_ACKS,
+        QUIC_RANGE_MODE_ARRAY,
+        &DecodedAckRange);
 
     ASSERT_TRUE(QuicRangeAddRange(&AckRange, MinPktNum, ContigPktCount, &Unused) != nullptr);
     ASSERT_TRUE(QuicRangeAddValue(&AckRange, MaxPktNum));
@@ -79,7 +87,11 @@ TEST_P(AckFrameTest, DecodeAckFrameFail) {
     BOOLEAN InvalidFrame = FALSE;
     QUIC_RANGE DecodedAckBlocks;
     QUIC_VAR_INT AckDelay = 0;
-    QuicRangeInitialize(QUIC_MAX_RANGE_DECODE_ACKS, &DecodedAckBlocks);
+    // Array-only: decode failure cases use the 256-subrange ACK cap.
+    QuicRangeInitialize(
+        QUIC_MAX_RANGE_DECODE_ACKS,
+        QUIC_RANGE_MODE_ARRAY,
+        &DecodedAckBlocks);
     Buffer[0] = (uint8_t)GetParam();
 
     //
@@ -1318,7 +1330,7 @@ TEST(FrameTest, AckFrameEncodeMinimumFit)
     const uint32_t ExpectedDecodedRanges = 1; // Only the newest range fits.
 
     QUIC_RANGE AckRange;
-    QuicRangeInitialize(QUIC_MAX_RANGE_DECODE_ACKS, &AckRange);
+    QuicRangeInitialize(QUIC_MAX_RANGE_DECODE_ACKS, QUIC_RANGE_MODE_ARRAY, &AckRange);
     BOOLEAN Unused = FALSE;
     ASSERT_TRUE(
         QuicRangeAddRange(
@@ -1342,7 +1354,7 @@ TEST(FrameTest, AckFrameEncodeMinimumFit)
     ASSERT_EQ(BufferLength, Offset);
 
     QUIC_RANGE Decoded;
-    QuicRangeInitialize(QUIC_MAX_RANGE_DECODE_ACKS, &Decoded);
+    QuicRangeInitialize(QUIC_MAX_RANGE_DECODE_ACKS, QUIC_RANGE_MODE_ARRAY, &Decoded);
     QUIC_ACK_ECN_EX DecodedEcn = {0, 0, 0};
     uint64_t DecodedAckDelay = 0;
     BOOLEAN InvalidFrame = FALSE;
@@ -1378,7 +1390,7 @@ TEST(FrameTest, AckFrameEncodeCountAndEcnBudget)
         2 * PacketNumberStride; // Two oldest ranges are omitted.
 
     QUIC_RANGE AckRange;
-    QuicRangeInitialize(QUIC_MAX_RANGE_ACK_PACKETS, &AckRange);
+    QuicRangeInitialize(QUIC_MAX_RANGE_ACK_PACKETS, QUIC_RANGE_MODE_ARRAY, &AckRange);
     for (uint32_t r = 0; r < TotalRanges; ++r) {
         ASSERT_TRUE(
             QuicRangeAddValue(
@@ -1400,7 +1412,7 @@ TEST(FrameTest, AckFrameEncodeCountAndEcnBudget)
     ASSERT_EQ(NonEcnEncodedLength, Offset);
 
     QUIC_RANGE Decoded;
-    QuicRangeInitialize(QUIC_MAX_RANGE_DECODE_ACKS, &Decoded);
+    QuicRangeInitialize(QUIC_MAX_RANGE_DECODE_ACKS, QUIC_RANGE_MODE_ARRAY, &Decoded);
     QUIC_ACK_ECN_EX DecodedEcn = {0, 0, 0};
     uint64_t DecodedAckDelay = 0;
     BOOLEAN InvalidFrame = FALSE;
@@ -1465,7 +1477,7 @@ TEST(FrameTest, AckFrameEncodeDefaultMtuLargeGaps)
     const uint32_t ExpectedDecodedRanges = 121; // Exact fit in this budget.
 
     QUIC_RANGE AckRange;
-    QuicRangeInitialize(QUIC_MAX_RANGE_ACK_PACKETS, &AckRange);
+    QuicRangeInitialize(QUIC_MAX_RANGE_ACK_PACKETS, QUIC_RANGE_MODE_ARRAY, &AckRange);
     for (uint32_t r = 0; r < TotalRanges; ++r) {
         BOOLEAN Unused = FALSE;
         ASSERT_TRUE(
@@ -1485,7 +1497,7 @@ TEST(FrameTest, AckFrameEncodeDefaultMtuLargeGaps)
     ASSERT_EQ(BufferLength, PktOffset);
 
     QUIC_RANGE Decoded;
-    QuicRangeInitialize(QUIC_MAX_RANGE_DECODE_ACKS, &Decoded);
+    QuicRangeInitialize(QUIC_MAX_RANGE_DECODE_ACKS, QUIC_RANGE_MODE_ARRAY, &Decoded);
     QUIC_ACK_ECN_EX DecodedEcn = {0, 0, 0};
     uint64_t DecodedAckDelay = 0;
     BOOLEAN InvalidFrame = FALSE;
