@@ -123,7 +123,7 @@ jobs:
         config: ['Debug', 'Release']
         plat: [linux, android]
         os: ['ubuntu-22.04', 'ubuntu-24.04', 'ubuntu-26.04']
-        arch: [x86, x64]
+        arch: [x64]
         tls: [quictls, openssl]
         systemcrypto: ['', '-UseSystemOpenSSLCrypto']
         static: ['', '-Static']
@@ -132,9 +132,7 @@ jobs:
         iouring: ['', '-UseIoUring']
 
         exclude:
-        # Android doesn't support x86, Clang, CodeCheck or SystemCrypto
-        - plat: android
-          arch: x86
+        # Android doesn't support Clang, CodeCheck or SystemCrypto
         - plat: android
           systemcrypto: '-UseSystemOpenSSLCrypto'
         # No openssl system crypto on ubuntu-22.04
@@ -157,7 +155,7 @@ jobs:
           clang: '-Clang'
         - plat: android
           codecheck: '-CodeCheck'
-        # linux io_uring is for ubuntu24.04 only for now
+        # io_uring builds require Linux
         - plat: android
           iouring: "-UseIoUring"
         # CodeCheck doesn't work with SystemCrypto, Clang, Static or Release builds
@@ -177,11 +175,9 @@ jobs:
           systemcrypto: '-UseSystemOpenSSLCrypto'
         - os: 'ubuntu-24.04'
           systemcrypto: '-UseSystemOpenSSLCrypto'
-        # Linux io_uring is for x64 ubuntu24.04 only for now
+        # io_uring builds require Ubuntu 24.04 or later
         - iouring: "-UseIoUring"
           os: 'ubuntu-22.04'
-        - iouring: "-UseIoUring"
-          arch: x86
     uses: ./.github/workflows/build-reuse-unix.yml
     with:
       config: ${{ matrix.config }}

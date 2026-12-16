@@ -7,7 +7,7 @@ This script provides helpers for building msquic.
     The debug or release configuration to build for.
 
 .PARAMETER Arch
-    The CPU architecture to build for.
+    The CPU architecture to build for. Linux targets do not support x86.
 
 .PARAMETER Platform
     Specify which platform to build for.
@@ -302,6 +302,10 @@ if (!$IsWindows -And ($Platform -eq "gamecore_console")) {
 if ($Arch -ne "x64" -And ($Platform -eq "gamecore_console")) {
     Write-Error "[$(Get-Date)] Cannot build gamecore for non-x64 platforms"
     exit
+}
+
+if ($Platform -eq "linux" -And $Arch -eq "x86") {
+    Write-Error "build.ps1 does not support Linux x86 builds. Use -Arch x64, arm, or arm64."
 }
 
 if ($Arch -eq "arm64ec") {
