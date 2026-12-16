@@ -86,6 +86,15 @@ typedef union QUIC_CONNECTION_STATE {
         BOOLEAN ListenerAccepted : 1;
 
         //
+        // The (server side) connection has generated the source connection ID
+        // it sends with, in place of the one the client chose. Nothing may
+        // change it once a packet has gone out: RFC 9000 section 7.2 has the
+        // client discard any later packet whose source CID differs from the
+        // first Initial it received.
+        //
+        BOOLEAN InitialSourceCidChosen : 1;
+
+        //
         // Indicates whether the local address has been set. It can be set either
         // via the QUIC_PARAM_CONN_LOCAL_ADDRESS parameter by the application, or
         // via UDP binding creation during the connection start phase.

@@ -4761,6 +4761,153 @@ QuicTestCibirExtension(
 
 #endif // QUIC_API_ENABLE_PREVIEW_FEATURES
 
+//
+// Drops one packet of a client's first flight and watches the source CID of
+// everything the server sends back.
+//
+struct SplitClientHelloHelper : public DatapathHook
+{
+    uint16_t ServerPort;
+    uint32_t ClientInitialsSeen {0};
+    bool DroppedPart {false};
+    uint8_t FirstServerCid[QUIC_MAX_CONNECTION_ID_LENGTH_V1] {0};
+    uint8_t FirstServerCidLength {0};
+    uint32_t ServerPacketsSeen {0};
+    bool ServerCidChanged {false};
+
+    SplitClientHelloHelper(uint16_t Port) : ServerPort(Port) {
+        DatapathHooks::Instance->AddHook(this);
+    }
+    ~SplitClientHelloHelper() {
+        DatapathHooks::Instance->RemoveHook(this);
+    }
+
+    _IRQL_requires_max_(DISPATCH_LEVEL)
+    BOOLEAN
+    Receive(
+        _Inout_ struct CXPLAT_RECV_DATA* Datagram
+        ) {
+        const uint8_t* Packet = Datagram->Buffer;
+        if (Datagram->BufferLength < 7 || !(Packet[0] & 0x80)) {
+            return FALSE; // Not a long header, so no source CID to watch.
+        }
+        if (Packet[1] != 0 || Packet[2] != 0 || Packet[3] != 0 || Packet[4] != 1) {
+            return FALSE; // Only version 1 has the packet types below.
+        }
+        const uint8_t DestCidLength = Packet[5];
+        if (Datagram->BufferLength < 7u + DestCidLength) {
+            return FALSE;
+        }
+        const uint8_t SourceCidLength = Packet[6 + DestCidLength];
+        if (Datagram->BufferLength < 7u + DestCidLength + SourceCidLength ||
+            SourceCidLength > sizeof(FirstServerCid)) {
+            return FALSE;
+        }
+        const uint8_t* SourceCid = Packet + 7 + DestCidLength;
+        const uint8_t PacketType = (Packet[0] & 0x30) >> 4;
+
+        if (QuicAddrGetPort(&Datagram->Route->LocalAddress) == ServerPort) {
+            //
+            // On its way to the server. Dropping the second packet of the
+            // client's first flight leaves the ClientHello incomplete, so the
+            // listener cannot accept the connection while the server's ack
+            // timer runs out -- the window the source CID used to change in.
+            //
+            if (PacketType == 0 && ++ClientInitialsSeen == 2 && !DroppedPart) {
+                DroppedPart = true;
+                return TRUE;
+            }
+            return FALSE;
+        }
+
+        if (PacketType == 3) {
+            return FALSE; // A Retry's CID is a step of its own (RFC 9000 7.2).
+        }
+
+        ServerPacketsSeen++;
+        if (FirstServerCidLength == 0) {
+            FirstServerCidLength = SourceCidLength;
+            memcpy(FirstServerCid, SourceCid, SourceCidLength);
+        } else if (
+            SourceCidLength != FirstServerCidLength ||
+            memcmp(SourceCid, FirstServerCid, SourceCidLength) != 0) {
+            ServerCidChanged = true;
+        }
+        return FALSE;
+    }
+};
+
+void
+QuicTestSplitClientHelloSourceCid(
+    const FamilyArgs& Params
+    )
+{
+    const int Family = Params.Family;
+    QUIC_ADDRESS_FAMILY QuicAddrFamily =
+        (Family == 4) ? QUIC_ADDRESS_FAMILY_INET : QUIC_ADDRESS_FAMILY_INET6;
+
+    MsQuicRegistration Registration;
+    TEST_TRUE(Registration.IsValid());
+
+    MsQuicConfiguration ServerConfiguration(Registration, "MsQuicTest", ServerSelfSignedCredConfig);
+    TEST_TRUE(ServerConfiguration.IsValid());
+
+    MsQuicCredentialConfig ClientCredConfig;
+    MsQuicConfiguration ClientConfiguration(Registration, "MsQuicTest", ClientCredConfig);
+    TEST_TRUE(ClientConfiguration.IsValid());
+
+    //
+    // A ClientHello that does not fit in one datagram is what puts a packet
+    // ahead of the listener accepting the connection.
+    //
+    PrivateTransportHelper TpHelper(true);
+
+    UniquePtr<TestConnection> Server;
+    TestListener Listener(Registration, ListenerAcceptConnection, (HQUIC)ServerConfiguration);
+    TEST_TRUE(Listener.IsValid());
+
+    QuicAddr ServerLocalAddr(QuicAddrFamily);
+    TEST_QUIC_SUCCEEDED(Listener.Start("MsQuicTest", &ServerLocalAddr.SockAddr));
+    TEST_QUIC_SUCCEEDED(Listener.GetLocalAddr(ServerLocalAddr));
+
+    ServerAcceptContext ServerAcceptCtx(&Server);
+    Listener.Context = &ServerAcceptCtx;
+
+    SplitClientHelloHelper Helper(ServerLocalAddr.GetPort());
+
+    {
+        TestConnection Client(Registration);
+        TEST_TRUE(Client.IsValid());
+        TEST_QUIC_SUCCEEDED(Client.SetTestTransportParameter(&TpHelper));
+
+        if (UseDuoNic) {
+            QuicAddr RemoteAddr{QuicAddrGetFamily(&ServerLocalAddr.SockAddr), ServerLocalAddr.GetPort()};
+            QuicAddrSetToDuoNic(&RemoteAddr.SockAddr);
+            TEST_QUIC_SUCCEEDED(Client.SetRemoteAddr(RemoteAddr));
+        }
+
+        TEST_QUIC_SUCCEEDED(
+            Client.Start(
+                ClientConfiguration,
+                QuicAddrFamily,
+                QUIC_LOCALHOST_FOR_AF(QuicAddrFamily),
+                ServerLocalAddr.GetPort()));
+
+        if (!Client.WaitForConnectionComplete()) {
+            return;
+        }
+        TEST_TRUE(Client.GetIsConnected());
+    }
+
+    //
+    // Without the drop the test says nothing, and without a second packet from
+    // the server there is nothing to compare.
+    //
+    TEST_TRUE(Helper.DroppedPart);
+    TEST_TRUE(Helper.ServerPacketsSeen > 1);
+    TEST_FALSE(Helper.ServerCidChanged);
+}
+
 void
 QuicTestClientBlockedSourcePort(
     const FamilyArgs& Params
