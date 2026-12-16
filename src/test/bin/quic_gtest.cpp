@@ -57,8 +57,8 @@ bool IsWindows2025() { return OsRunner && strcmp(OsRunner, "windows-2025") == 0;
 
 class QuicTestEnvironment : public ::testing::Environment {
     QuicDriverService DriverService;
-    const QUIC_CREDENTIAL_CONFIG* SelfSignedCertParams;
-    const QUIC_CREDENTIAL_CONFIG* ClientCertParams;
+    const QUIC_CREDENTIAL_CONFIG* SelfSignedCertParams {};
+    const QUIC_CREDENTIAL_CONFIG* ClientCertParams {};
     CxPlatWatchdog* watchdog {nullptr};
 public:
     void SetUp() override {
@@ -213,8 +213,12 @@ public:
             }
         }
 #endif
-        CxPlatFreeSelfSignedCert(SelfSignedCertParams);
-        CxPlatFreeSelfSignedCert(ClientCertParams);
+        if (SelfSignedCertParams != nullptr) {
+            CxPlatFreeSelfSignedCert(SelfSignedCertParams);
+        }
+        if (ClientCertParams != nullptr) {
+            CxPlatFreeSelfSignedCert(ClientCertParams);
+        }
 
         CxPlatWorkerPoolDelete(WorkerPool, CXPLAT_WORKER_POOL_REF_TOOL);
         CxPlatUninitialize();
