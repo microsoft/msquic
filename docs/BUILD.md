@@ -9,17 +9,21 @@ For existing repositories, run `git submodule update --init --recursive` to get 
 Native package dependencies and version overrides are declared in the root
 `vcpkg.json`. The root `vcpkg-configuration.json` selects the public vcpkg Git
 registry and pins its baseline independently of the installed vcpkg checkout.
-All user-mode builds use vcpkg;
 GoogleTest is selected by the `tests` feature when `QUIC_BUILD_TEST=ON`.
 
-Set `VCPKG_ROOT` to an existing, bootstrapped vcpkg installation before building.
+To use the pinned dependencies, set `VCPKG_ROOT` to a bootstrapped vcpkg
+installation before building. Linux builds also need `pkg-config`.
 CMake selects the toolchain. `build.ps1` supplies the dependency triplet for
 Windows CRT settings and Linux/Android cross-targets; other native builds use
 vcpkg's automatic detection. Direct CMake builds must specify a matching triplet
 when the defaults are unsuitable, such as `-DVCPKG_TARGET_TRIPLET=x64-windows-static`
 for Windows with the default static/partial-static CRT.
 
-Packages are restored during configuration into `vcpkg_installed` in the build
+With `VCPKG_ROOT` unset, CMake uses normal `find_package` discovery without
+restoring the manifest. Install the dependencies for the selected build yourself;
+for example, Alpine packages use `gtest-dev` to provide `GTest::gtest` for tests.
+
+vcpkg restores packages during configuration into `vcpkg_installed` in the build
 directory. vcpkg automatically fetches and caches the registry metadata; network
 access is required when the needed metadata or packages are not already cached.
 Users do not need to update their vcpkg checkout to match the registry baseline.

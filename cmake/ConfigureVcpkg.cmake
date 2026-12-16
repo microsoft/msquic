@@ -2,7 +2,8 @@
 # Licensed under the MIT License.
 
 if("$ENV{VCPKG_ROOT}" STREQUAL "")
-    message(FATAL_ERROR "VCPKG_ROOT must point to an existing vcpkg installation.")
+    message(STATUS "VCPKG_ROOT is not set; using CMake package discovery")
+    return()
 endif()
 
 file(TO_CMAKE_PATH "$ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake" QUIC_VCPKG_TOOLCHAIN)

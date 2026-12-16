@@ -30,9 +30,9 @@ Key files: `CMakeLists.txt` (root build), `version.json` (version info), `.clang
 
 ## vcpkg Dependencies
 
-User-mode builds use vcpkg. Package versions and the registry baseline are pinned
-in the root `vcpkg.json`. The toolchain restores packages using triplets matching
-the target architecture and CRT. Keep dependency-specific integration in
+With `VCPKG_ROOT` set, user-mode builds use `vcpkg.json` and the Git registry
+baseline in `vcpkg-configuration.json`. Otherwise CMake discovers installed
+packages. Keep dependency-specific integration in
 `cmake/Configure<Dependency>.cmake`, using `find_package` and package-exported targets.
 
 See `docs/BUILD.md` for build instructions.

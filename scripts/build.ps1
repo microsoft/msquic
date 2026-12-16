@@ -279,6 +279,7 @@ $BuildConfig = & (Join-Path $PSScriptRoot get-buildconfig.ps1) -Platform $Platfo
 $Platform = $BuildConfig.Platform
 $Tls = $BuildConfig.Tls
 $Arch = $BuildConfig.Arch
+$HostArch = [System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString()
 $ArtifactsDir = $BuildConfig.ArtifactsDir
 
 if ($Generator -eq "") {
@@ -403,9 +404,12 @@ function CMake-Execute([String]$Arguments) {
     }
 }
 
-# On Windows, override vcpkg's DLL defaults to keep dependencies static and match MsQuic's CRT.
-# Other native platforms use vcpkg's automatic triplet detection.
 function Get-VcpkgTriplet {
+    if (!$env:VCPKG_ROOT) {
+        return
+    }
+
+    # Override Windows DLL defaults to keep dependencies static and match MsQuic's CRT.
     if ($Platform -eq "windows") {
         $Triplet = "$Arch-windows-static"
         if ($DynamicCRT -and !$StaticCRT) {
@@ -413,16 +417,19 @@ function Get-VcpkgTriplet {
         }
         return $Triplet
     }
+    if ($Platform -eq "android") {
+        # Modern NDKs require NEON for armeabi-v7a.
+        if ($Arch -eq "arm") { return "arm-neon-android" }
+        return "$Arch-android"
+    }
+    if ($Platform -eq "linux" -and $HostArch -ne $Arch) {
+        return "$Arch-linux"
+    }
 }
 
 # Uses cmake to generate the build configuration files.
 function CMake-Generate {
     $Arguments = ""
-
-    $Triplet = Get-VcpkgTriplet
-    if ($Triplet) {
-        $Arguments += " -DVCPKG_TARGET_TRIPLET=$Triplet"
-    }
 
     if ($Generator.Contains(" ")) {
         $Generator = """$Generator"""
@@ -448,6 +455,10 @@ function CMake-Generate {
     } else {
         $Arguments += "-G $Generator"
     }
+    $Triplet = Get-VcpkgTriplet
+    if ($Triplet) {
+        $Arguments += " -DVCPKG_TARGET_TRIPLET=$Triplet"
+    }
     if ($Platform -eq "ios") {
         $IosTCFile = Join-Path $RootDir cmake toolchains ios.cmake
         $Arguments +=  " -DCMAKE_TOOLCHAIN_FILE=""$IosTCFile"" -DDEPLOYMENT_TARGET=""13.0"" -DENABLE_ARC=0 -DCMAKE_OSX_DEPLOYMENT_TARGET=""13.0"""
@@ -463,10 +474,7 @@ function CMake-Generate {
         }
     }
     if ($Platform -eq "linux") {
-        $Arguments += " $Generator"
-        $HostArch = "$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)".ToLower()
         if ($HostArch -ne $Arch) {
-            $Arguments += " -DVCPKG_TARGET_TRIPLET=$Arch-linux"
             if ($OneBranch) {
                 $Arguments += " -DONEBRANCH=1"
                 if ($ToolchainFile -eq "") {
@@ -597,7 +605,6 @@ function CMake-Generate {
         } 
     }
     if ($Platform -eq "android") {
-        $Arguments += " -DVCPKG_TARGET_TRIPLET=$Arch-android"
         $NDK = $env:ANDROID_NDK_LATEST_HOME
         $env:PATH = "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$env:PATH"
         $env:ANDROID_NDK_HOME = $NDK
