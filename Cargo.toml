@@ -16,6 +16,7 @@ include = [
     "/cmake",
     "/CMakeLists.txt",
     "/vcpkg.json",
+    "/vcpkg-configuration.json",
     "/LICENSE",
     "/submodules/CMakeLists.txt",
     "/submodules/quictls/*.*",

@@ -6,8 +6,10 @@ For existing repositories, run `git submodule update --init --recursive` to get 
 
 ## vcpkg dependencies
 
-Native package dependencies are declared in the root `vcpkg.json`, which pins
-the registry baseline and package versions. All user-mode builds use vcpkg;
+Native package dependencies and version overrides are declared in the root
+`vcpkg.json`. The root `vcpkg-configuration.json` selects the public vcpkg Git
+registry and pins its baseline independently of the installed vcpkg checkout.
+All user-mode builds use vcpkg;
 GoogleTest is selected by the `tests` feature when `QUIC_BUILD_TEST=ON`.
 
 Set `VCPKG_ROOT` to an existing, bootstrapped vcpkg installation before building.
@@ -18,7 +20,10 @@ when the defaults are unsuitable, such as `-DVCPKG_TARGET_TRIPLET=x64-windows-st
 for Windows with the default static/partial-static CRT.
 
 Packages are restored during configuration into `vcpkg_installed` in the build
-directory. Use a fresh build directory when changing toolchains or triplets. See the
+directory. vcpkg automatically fetches and caches the registry metadata; network
+access is required when the needed metadata or packages are not already cached.
+Users do not need to update their vcpkg checkout to match the registry baseline.
+Use a fresh build directory when changing toolchains or triplets. See the
 [vcpkg CMake documentation](https://learn.microsoft.com/vcpkg/users/buildsystems/cmake-integration).
 
 # Source Code
