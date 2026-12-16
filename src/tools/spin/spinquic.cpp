@@ -977,7 +977,7 @@ void Spin(Gbs& Gb, LockableVector<HQUIC>& Connections, std::vector<HQUIC>* Liste
     uint64_t OpCount = 0;
     while (++OpCount != SpinSettings.MaxOperationCount &&
 #ifdef FUZZING
-        (SpinSettings.MaxFuzzIterationCount != FuzzData->GetIterateCount(ThreadID)) &&
+        (FuzzData->GetIterateCount(ThreadID) < SpinSettings.MaxFuzzIterationCount) &&
 #endif
         CxPlatTimeDiff64(Gb.StartTimeMs, CxPlatTimeMs64()) < SpinSettings.RunTimeMs) {
 
