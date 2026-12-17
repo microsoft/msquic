@@ -944,6 +944,9 @@ CxPlatTlsSecConfigCreate(
     const BOOLEAN UseAppProvidedCa =
         (CredConfigFlags & QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE) &&
         CredConfig->CaCertificateFile != NULL;
+    const BOOLEAN SkipDefaultVerifyPaths =
+        UseAppProvidedCa ||
+        (CredConfigFlags & QUIC_CREDENTIAL_FLAG_NO_DEFAULT_VERIFY_PATHS);
 
     if (CredConfigFlags & QUIC_CREDENTIAL_FLAG_LOAD_ASYNCHRONOUS &&
         CredConfig->AsyncHandler == NULL) {
@@ -961,7 +964,7 @@ CxPlatTlsSecConfigCreate(
     CredConfigFlags |= QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION;
 #endif
 
-    if (UseAppProvidedCa) {
+    if (SkipDefaultVerifyPaths) {
         CredConfigFlags |= QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION;
     }
 
@@ -1226,7 +1229,7 @@ CxPlatTlsSecConfigCreate(
     }*/
 
     if ((SecurityConfig->Flags & QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION) &&
-        !UseAppProvidedCa) {
+        !SkipDefaultVerifyPaths) {
         Ret = SSL_CTX_set_default_verify_paths(SecurityConfig->SSLCtx);
         if (Ret != 1) {
             QuicTraceEvent(

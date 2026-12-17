@@ -1602,6 +1602,31 @@ TEST_F(TlsTest, DeferredCertificateValidationAllow)
 }
 
 #ifdef QUIC_ENABLE_CA_CERTIFICATE_FILE_TESTS
+TEST_F(TlsTest, ServerCertificateNoDefaultVerifyPaths)
+{
+    ScopedEnvironmentVariable DefaultCaFile(
+        "SSL_CERT_FILE",
+        ServerCaCertificateFile);
+    ASSERT_TRUE(DefaultCaFile.IsSet());
+
+    CxPlatServerSecConfigCa ServerConfig;
+    auto Handshake = [&](QUIC_CREDENTIAL_FLAGS Flags, bool ExpectError) {
+        CxPlatClientSecConfigCa ClientConfig(Flags);
+        TlsContext ServerContext, ClientContext;
+        ClientContext.InitializeClient(ClientConfig);
+        ServerContext.InitializeServer(ServerConfig);
+        DoHandshake(ServerContext, ClientContext, DefaultFragmentSize, false, false, ExpectError);
+    };
+
+    // The same server must be trusted only when its CA is available.
+    Handshake(QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION, false);
+    Handshake(QUIC_CREDENTIAL_FLAG_NO_DEFAULT_VERIFY_PATHS, true);
+    Handshake(
+        QUIC_CREDENTIAL_FLAG_NO_DEFAULT_VERIFY_PATHS |
+        QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE,
+        false);
+}
+
 TEST_F(TlsTest, ServerCertificateReferenceIdentityMismatch)
 {
     CxPlatClientSecConfigCa ClientConfig(
@@ -2179,6 +2204,81 @@ TEST_F(TlsTest, ClientCertificateDeferValidationCa)
     DoHandshake(ServerContext, ClientContext);
 }
 
+TEST_F(TlsTest, ClientCertificateNoDefaultVerifyPaths)
+{
+    ScopedEnvironmentVariable DefaultCaFile(
+        "SSL_CERT_FILE",
+        ClientCaCertificateFile);
+    ASSERT_TRUE(DefaultCaFile.IsSet());
+
+    CxPlatSecConfig ClientConfig;
+    ClientConfig.Load(CaClientCertParams);
+
+    auto Handshake = [&](QUIC_CREDENTIAL_FLAGS Flags, bool ExpectError) {
+        CxPlatServerSecConfigCa ServerConfig(
+            QUIC_CREDENTIAL_FLAG_REQUIRE_CLIENT_AUTHENTICATION | Flags);
+        TlsContext ServerContext, ClientContext;
+        ClientContext.InitializeClient(ClientConfig);
+        ServerContext.InitializeServer(ServerConfig);
+        DoHandshake(ServerContext, ClientContext, DefaultFragmentSize, false, ExpectError);
+    };
+
+    // The default store trusts the client. An empty store must reject it.
+    Handshake(QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION, false);
+    Handshake(QUIC_CREDENTIAL_FLAG_NO_DEFAULT_VERIFY_PATHS, true);
+    Handshake(
+        QUIC_CREDENTIAL_FLAG_NO_DEFAULT_VERIFY_PATHS |
+        QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE,
+        false);
+}
+
+TEST_F(TlsTest, ClientCertificateCustomValidationNoDefaultVerifyPaths)
+{
+    CxPlatSecConfig ClientConfig;
+    ClientConfig.Load(ClientCertParams);
+    CxPlatServerSecConfig ServerConfig(
+        QUIC_CREDENTIAL_FLAG_REQUIRE_CLIENT_AUTHENTICATION |
+        QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED |
+        QUIC_CREDENTIAL_FLAG_NO_CERTIFICATE_VALIDATION |
+        QUIC_CREDENTIAL_FLAG_NO_DEFAULT_VERIFY_PATHS);
+
+    // The application decides whether to accept the same self-signed certificate.
+    for (bool Accept : {true, false}) {
+        SCOPED_TRACE(Accept);
+        TlsContext ServerContext, ClientContext;
+        ClientContext.InitializeClient(ClientConfig);
+        ServerContext.InitializeServer(ServerConfig);
+        ServerContext.OnPeerCertReceivedResult = Accept;
+        DoHandshake(ServerContext, ClientContext, DefaultFragmentSize, false, !Accept);
+        ASSERT_TRUE(ServerContext.ReceivedPeerCertificate);
+    }
+}
+
+TEST_F(TlsTest, ClientCertificateDeferredValidationNoDefaultVerifyPaths)
+{
+    ScopedEnvironmentVariable DefaultCaFile(
+        "SSL_CERT_FILE",
+        ClientCaCertificateFile);
+    ASSERT_TRUE(DefaultCaFile.IsSet());
+
+    CxPlatSecConfig ClientConfig;
+    ClientConfig.Load(CaClientCertParams);
+    CxPlatServerSecConfig ServerConfig(
+        QUIC_CREDENTIAL_FLAG_REQUIRE_CLIENT_AUTHENTICATION |
+        QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED |
+        QUIC_CREDENTIAL_FLAG_DEFER_CERTIFICATE_VALIDATION |
+        QUIC_CREDENTIAL_FLAG_NO_DEFAULT_VERIFY_PATHS);
+
+    // The callback must see the trust failure and can override it.
+    TlsContext ServerContext, ClientContext;
+    ClientContext.InitializeClient(ClientConfig);
+    ServerContext.InitializeServer(ServerConfig);
+    ServerContext.ExpectUntrustedCertificate();
+    ServerContext.OnPeerCertReceivedResult = TRUE;
+    DoHandshake(ServerContext, ClientContext);
+    ASSERT_TRUE(ServerContext.ReceivedPeerCertificate);
+}
+
 TEST_F(TlsTest, ClientCertificateDefaultStoreRejectedWithCaFile)
 {
     // Make the client's CA trusted by OpenSSL's default store so rejection
@@ -2570,7 +2670,8 @@ ValidateSecConfigStatusOpenSsl(
 TEST_F(TlsTest, PlatformSpecificFlagsOpenSsl)
 {
     for (auto TestFlag : { QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION,
-                           QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE
+                           QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE,
+                           QUIC_CREDENTIAL_FLAG_NO_DEFAULT_VERIFY_PATHS
       }) {
 
         QUIC_CREDENTIAL_CONFIG TestClientCredConfig = {
