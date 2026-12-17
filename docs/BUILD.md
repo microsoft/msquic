@@ -6,10 +6,10 @@ For existing repositories, run `git submodule update --init --recursive` to get 
 
 ## vcpkg dependencies
 
-Native package dependencies and version overrides are declared in the root
-`vcpkg.json`. The root `vcpkg-configuration.json` selects the public vcpkg Git
-registry and pins its baseline independently of the installed vcpkg checkout.
-GoogleTest is selected by the `tests` feature when `QUIC_BUILD_TEST=ON`.
+The root `vcpkg.json` declares native package dependencies. When `QUIC_BUILD_TEST=ON`,
+the `tests` feature selects GoogleTest. Its version comes from the public vcpkg Git
+registry baseline pinned in `vcpkg-configuration.json`, independently of the
+installed vcpkg checkout.
 
 To use the pinned dependencies, set `VCPKG_ROOT` to a bootstrapped vcpkg
 installation before building. Linux builds also need `pkg-config`.
