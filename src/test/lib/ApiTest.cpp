@@ -2274,6 +2274,14 @@ void QuicTestGlobalParam()
         uint16_t Percent = 26;
         {
             TestScopeLogger LogScope1("SetParam");
+            TEST_QUIC_STATUS(
+                QUIC_STATUS_INVALID_PARAMETER,
+                MsQuic->SetParam(
+                    nullptr,
+                    QUIC_PARAM_GLOBAL_RETRY_MEMORY_PERCENT,
+                    sizeof(Percent),
+                    nullptr));
+
             TEST_QUIC_SUCCEEDED(
                 MsQuic->SetParam(
                     nullptr,
@@ -2316,6 +2324,14 @@ void QuicTestGlobalParam()
         uint16_t Mode = QUIC_LOAD_BALANCING_SERVER_ID_IP;
         {
             TestScopeLogger LogScope1("SetParam");
+            TEST_QUIC_STATUS(
+                QUIC_STATUS_INVALID_PARAMETER,
+                MsQuic->SetParam(
+                    nullptr,
+                    QUIC_PARAM_GLOBAL_LOAD_BALACING_MODE,
+                    sizeof(Mode),
+                    nullptr));
+
             //
             // Invalid mode
             //
@@ -2770,6 +2786,16 @@ void QuicTestGlobalParam()
             {
                 TestScopeLogger LogScope2("StatelessResetkey fail with invalid parameter");
                 MsQuicRegistration Registration;
+                TEST_TRUE(Registration.IsValid());
+
+                TEST_QUIC_STATUS(
+                    QUIC_STATUS_INVALID_PARAMETER,
+                    MsQuic->SetParam(
+                        nullptr,
+                        QUIC_PARAM_GLOBAL_STATELESS_RESET_KEY,
+                        QUIC_STATELESS_RESET_KEY_LENGTH * sizeof(uint8_t),
+                        nullptr));
+
                 TEST_QUIC_STATUS(
                     QUIC_STATUS_INVALID_PARAMETER,
                     MsQuic->SetParam(
