@@ -140,7 +140,7 @@ The script has a lot of additional configuration options, but the default should
 
 `-Config <Debug/Release>` Allows for building in debug or release mode. **Debug** is the default configuration.
 
-`-Arch <x86/x64/arm/arm64>` Allow for building for different architectures. **x64** is the defualt architecture.
+`-Arch <x86/x64/arm/arm64>` Selects the target architecture. On Linux, `build.ps1` defaults to the host architecture and supports `x64`, `arm`, and `arm64`, but not `x86`.
 
 `-Static` Compiles msquic as a monolithic statically linkable library.
 Supported only by Windows currently.
