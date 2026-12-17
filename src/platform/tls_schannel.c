@@ -1008,7 +1008,8 @@ CxPlatTlsSecConfigCreate(
         return QUIC_STATUS_INVALID_PARAMETER;
     }
 
-    if (CredConfig->Flags & QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE) {
+    if (CredConfig->Flags & (QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE |
+                             QUIC_CREDENTIAL_FLAG_NO_DEFAULT_VERIFY_PATHS)) {
         return QUIC_STATUS_NOT_SUPPORTED;
     }
 

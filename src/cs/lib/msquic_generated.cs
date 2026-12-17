@@ -100,6 +100,7 @@ namespace Microsoft.Quic
         INPROC_PEER_CERTIFICATE = 0x00080000,
         SET_CA_CERTIFICATE_FILE = 0x00100000,
         DISABLE_AIA = 0x00200000,
+        NO_DEFAULT_VERIFY_PATHS = 0x00400000,
     }
 
     [System.Flags]

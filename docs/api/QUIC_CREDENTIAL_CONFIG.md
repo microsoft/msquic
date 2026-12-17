@@ -166,6 +166,16 @@ Only valid for OpenSSL.
 
 The following flag can be set to explicitly disable AIA retrievals. Only valid on Windows.
 
+`QUIC_CREDENTIAL_FLAG_NO_DEFAULT_VERIFY_PATHS`
+
+Prevents OpenSSL from loading its default trusted CAs for this credential.
+This flag implicitly sets `QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION`.
+The flag does not disable peer certificate validation. Without an explicit CA file,
+the trust store is empty. A CA file supplied with
+`QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE` still takes effect.
+Include any required intermediate certificates in the local certificate chain.
+Only valid for OpenSSL.
+
 #### `CertificateHash`
 
 Must **only** use with `QUIC_CREDENTIAL_TYPE_CERTIFICATE_HASH` type.

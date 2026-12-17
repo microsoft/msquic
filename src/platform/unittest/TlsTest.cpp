@@ -2179,6 +2179,34 @@ TEST_F(TlsTest, ClientCertificateDeferValidationCa)
     DoHandshake(ServerContext, ClientContext);
 }
 
+TEST_F(TlsTest, ClientCertificateNoDefaultVerifyPaths)
+{
+    ScopedEnvironmentVariable DefaultCaFile(
+        "SSL_CERT_FILE",
+        ClientCaCertificateFile);
+    ASSERT_TRUE(DefaultCaFile.IsSet());
+
+    CxPlatSecConfig ClientConfig;
+    ClientConfig.Load(CaClientCertParams);
+
+    auto Handshake = [&](QUIC_CREDENTIAL_FLAGS Flags, bool ExpectError) {
+        CxPlatServerSecConfigCa ServerConfig(
+            QUIC_CREDENTIAL_FLAG_REQUIRE_CLIENT_AUTHENTICATION | Flags);
+        TlsContext ServerContext, ClientContext;
+        ClientContext.InitializeClient(ClientConfig);
+        ServerContext.InitializeServer(ServerConfig);
+        DoHandshake(ServerContext, ClientContext, DefaultFragmentSize, false, ExpectError);
+    };
+
+    // The default store trusts the client. An empty store must reject it.
+    Handshake(QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION, false);
+    Handshake(QUIC_CREDENTIAL_FLAG_NO_DEFAULT_VERIFY_PATHS, true);
+    Handshake(
+        QUIC_CREDENTIAL_FLAG_NO_DEFAULT_VERIFY_PATHS |
+        QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE,
+        false);
+}
+
 TEST_F(TlsTest, ClientCertificateDefaultStoreRejectedWithCaFile)
 {
     // Make the client's CA trusted by OpenSSL's default store so rejection
@@ -2570,7 +2598,8 @@ ValidateSecConfigStatusOpenSsl(
 TEST_F(TlsTest, PlatformSpecificFlagsOpenSsl)
 {
     for (auto TestFlag : { QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION,
-                           QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE
+                           QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE,
+                           QUIC_CREDENTIAL_FLAG_NO_DEFAULT_VERIFY_PATHS
       }) {
 
         QUIC_CREDENTIAL_CONFIG TestClientCredConfig = {
