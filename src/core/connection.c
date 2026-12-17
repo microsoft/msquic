@@ -6126,9 +6126,18 @@ QuicConnDiscardDeferred0Rtt(
         QUIC_RX_PACKET* Packet = DeferredPackets;
         DeferredPackets = (QUIC_RX_PACKET*)DeferredPackets->Next;
 
+        //
+        // Both chains below are built by writing through a tail pointer
+        // that aims at the previous packet's Next field, so the packet
+        // has to be unlinked from the old chain first. Otherwise a stale
+        // Next value splices the two chains back together.
+        //
+        Packet->Next = NULL;
+
         if (Packet->KeyType == QUIC_PACKET_KEY_0_RTT) {
             QuicPacketLogDrop(Connection, Packet, "0-RTT rejected");
             Packets->DeferredPacketsCount--;
+            Packet->QueuedOnConnection = FALSE;
             *ReleaseChainTail = Packet;
             ReleaseChainTail = (QUIC_RX_PACKET**)&Packet->Next;
         } else {
