@@ -604,18 +604,12 @@ if ($IsLinux) {
         Install-Clog2Text
     }
 
-    if (($ForBuild -or $ForContainerBuild) -and
-        !(Get-Command pkg-config -CommandType Application -ErrorAction SilentlyContinue)) {
-        # vcpkg uses pkg-config to validate installed .pc files.
+    if ($ForBuild) {
+        sudo apt-add-repository ppa:lttng/stable-2.13 -y
         sudo apt-get update -y && sudo apt-get install -y pkg-config
         if ($LASTEXITCODE -ne 0) {
             Write-Error "Failed to install pkg-config."
         }
-    }
-
-    if ($ForBuild) {
-        sudo apt-add-repository ppa:lttng/stable-2.13 -y
-        sudo apt-get update -y
         sudo apt-get install -y cmake
         sudo apt-get install -y build-essential
         sudo apt-get install -y liblttng-ust-dev
