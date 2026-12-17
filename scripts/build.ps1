@@ -279,6 +279,7 @@ $BuildConfig = & (Join-Path $PSScriptRoot get-buildconfig.ps1) -Platform $Platfo
 $Platform = $BuildConfig.Platform
 $Tls = $BuildConfig.Tls
 $Arch = $BuildConfig.Arch
+$HostArch = [System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString()
 $ArtifactsDir = $BuildConfig.ArtifactsDir
 
 if ($Generator -eq "") {
@@ -403,6 +404,29 @@ function CMake-Execute([String]$Arguments) {
     }
 }
 
+function Get-VcpkgTriplet {
+    if (!$env:VCPKG_ROOT) {
+        return
+    }
+
+    # Override Windows DLL defaults to keep dependencies static and match MsQuic's CRT.
+    if ($Platform -eq "windows") {
+        $Triplet = "$Arch-windows-static"
+        if ($DynamicCRT -and !$StaticCRT) {
+            $Triplet += "-md"
+        }
+        return $Triplet
+    }
+    if ($Platform -eq "android") {
+        # Modern NDKs require NEON for armeabi-v7a.
+        if ($Arch -eq "arm") { return "arm-neon-android" }
+        return "$Arch-android"
+    }
+    if ($Platform -eq "linux" -and $HostArch -ne $Arch) {
+        return "$Arch-linux"
+    }
+}
+
 # Uses cmake to generate the build configuration files.
 function CMake-Generate {
     $Arguments = ""
@@ -431,6 +455,10 @@ function CMake-Generate {
     } else {
         $Arguments += "-G $Generator"
     }
+    $Triplet = Get-VcpkgTriplet
+    if ($Triplet) {
+        $Arguments += " -DVCPKG_TARGET_TRIPLET=$Triplet"
+    }
     if ($Platform -eq "ios") {
         $IosTCFile = Join-Path $RootDir cmake toolchains ios.cmake
         $Arguments +=  " -DCMAKE_TOOLCHAIN_FILE=""$IosTCFile"" -DDEPLOYMENT_TARGET=""13.0"" -DENABLE_ARC=0 -DCMAKE_OSX_DEPLOYMENT_TARGET=""13.0"""
@@ -446,8 +474,6 @@ function CMake-Generate {
         }
     }
     if ($Platform -eq "linux") {
-        $Arguments += " $Generator"
-        $HostArch = "$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)".ToLower()
         if ($HostArch -ne $Arch) {
             if ($OneBranch) {
                 $Arguments += " -DONEBRANCH=1"

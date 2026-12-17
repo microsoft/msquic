@@ -3,18 +3,18 @@
 
 cmake_minimum_required(VERSION 3.16)
 
+# Reuse the root manifest for this standalone installed-package consumer test.
+set(VCPKG_MANIFEST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../..")
+list(APPEND VCPKG_MANIFEST_FEATURES tests)
+include("${VCPKG_MANIFEST_DIR}/cmake/ConfigureVcpkg.cmake")
+
 project(msquic_platform_external)
 
 find_package(msquic CONFIG REQUIRED)
 
 message(STATUS "CMAKE_INSTALL_PREFIX: ${CMAKE_INSTALL_PREFIX}")
 
-include(FetchContent)
-FetchContent_Declare(
-    googletest
-    SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../../submodules/googletest
-)
-FetchContent_MakeAvailable(googletest)
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cmake/ConfigureGoogleTest.cmake")
 
 set(SOURCES
     ../main.cpp
@@ -32,5 +32,5 @@ set_target_properties(msquic::inc PROPERTIES  INTERFACE_COMPILE_DEFINITIONS "${d
 
 add_executable(msquicplatformtest ${SOURCES})
 target_include_directories(msquicplatformtest PRIVATE ${CMAKE_INSTALL_PREFIX}/include)
-target_link_libraries(msquicplatformtest PRIVATE gtest msquic::msquic msquic::platform ws2_32 ntdll ncrypt crypt32 iphlpapi)
+target_link_libraries(msquicplatformtest PRIVATE GTest::gtest msquic::msquic msquic::platform ws2_32 ntdll ncrypt crypt32 iphlpapi)
 target_compile_definitions(msquicplatformtest PRIVATE QUIC_EVENTS_STUB QUIC_LOGS_STUB _DISABLE_VECTOR_ANNOTATION _DISABLE_STRING_ANNOTATION _DISABLE_OPTIONAL_ANNOTATION)
