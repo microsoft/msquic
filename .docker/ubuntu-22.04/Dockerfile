@@ -80,6 +80,7 @@ RUN echo "deb [arch=amd64] http://us.archive.ubuntu.com/ubuntu noble main" > /et
 FROM base AS cross-build
 
 RUN apt-get update && apt-get install -y \
+    pkg-config \
     gcc-arm-linux-gnueabihf \
     g++-arm-linux-gnueabihf \
     binutils-arm-linux-gnueabihf \
