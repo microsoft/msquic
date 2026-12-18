@@ -356,6 +356,32 @@ TEST(SettingsTest, StreamRecvWindowDefaultGetsOverridenByIndividualLimits)
     ASSERT_EQ(Destination.StreamRecvWindowUnidiDefault, Source.StreamRecvWindowUnidiDefault);
 }
 
+TEST(SettingsTest, HyStartEnabledAppliedByQuicSettingApply)
+{
+    QUIC_SETTINGS_INTERNAL Source;
+    QUIC_SETTINGS_INTERNAL Destination;
+    CxPlatZeroMemory(&Source, sizeof(Source));
+    CxPlatZeroMemory(&Destination, sizeof(Destination));
+
+    Destination.HyStartEnabled = TRUE;
+
+    Source.IsSet.HyStartEnabled = 1;
+    Source.HyStartEnabled = FALSE;
+
+    ASSERT_TRUE(QuicSettingApply(&Destination, TRUE, TRUE, &Source));
+    ASSERT_TRUE(Destination.IsSet.HyStartEnabled);
+    ASSERT_FALSE(Destination.HyStartEnabled);
+
+    // Without OverWrite, an already-set Destination value must be preserved.
+    Source.HyStartEnabled = TRUE;
+    ASSERT_TRUE(QuicSettingApply(&Destination, FALSE, TRUE, &Source));
+    ASSERT_FALSE(Destination.HyStartEnabled);
+
+    // With OverWrite, Destination must be updated.
+    ASSERT_TRUE(QuicSettingApply(&Destination, TRUE, TRUE, &Source));
+    ASSERT_TRUE(Destination.HyStartEnabled);
+}
+
 // TEST(SettingsTest, TestAllVersionSettingsFieldsGet)
 // {
 //     QUIC_VERSION_SETTINGS Settings;
