@@ -204,7 +204,7 @@ QuicPacketBuilderPrepare(
     // see: https://www.ietf.org/archive/id/draft-ietf-quic-bit-grease-04.html#name-clearing-the-quic-bit
     //
     BOOLEAN FixedBit = (QuicConnIsClient(Connection) &&
-        (NewPacketType == (uint8_t)QUIC_INITIAL_V1 || NewPacketKeyType == (uint8_t)QUIC_INITIAL_V2)) ? TRUE : Connection->State.FixedBit;
+        NewPacketKeyType == QUIC_PACKET_KEY_INITIAL) ? TRUE : Connection->State.FixedBit;
 
     uint16_t DatagramSize = Builder->Path->Mtu;
     if ((uint32_t)DatagramSize > Builder->Path->Allowance) {
