@@ -268,11 +268,14 @@ CXPLAT_STATIC_ASSERT(IS_POWER_OF_TWO(QUIC_MAX_RANGE_ACK_PACKETS), "Must be power
 CXPLAT_STATIC_ASSERT(IS_POWER_OF_TWO(QUIC_MAX_RANGE_DECODE_ACKS), "Must be power of two");
 
 //
-// Minimum MTU allowed to be configured. Must be able to fit a
-// QUIC_MIN_INITIAL_PACKET_LENGTH in an IPv6 datagram.
+// IP MTU needed for a minimum-sized QUIC Initial. Use the IPv6 floor until
+// the address family of a path is known.
 //
 #define QUIC_DPLPMTUD_MIN_MTU                   (QUIC_MIN_INITIAL_PACKET_LENGTH + \
                                                 CXPLAT_MIN_IPV6_HEADER_SIZE + \
+                                                CXPLAT_UDP_HEADER_SIZE)
+#define QUIC_DPLPMTUD_MIN_IPV4_MTU              (QUIC_MIN_INITIAL_PACKET_LENGTH + \
+                                                CXPLAT_MIN_IPV4_HEADER_SIZE + \
                                                 CXPLAT_UDP_HEADER_SIZE)
 
 //

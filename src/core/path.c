@@ -27,7 +27,7 @@ QuicPathInitialize(
     Path->ID = PathId;
     Path->InUse = TRUE;
     Path->MinRtt = UINT32_MAX;
-    Path->Mtu = Connection->Settings.MinimumMtu;
+    QuicPathSetInitialMtu(Path, Connection->Settings.MinimumMtu);
     Path->SmoothedRtt = MS_TO_US(Connection->Settings.InitialRttMs);
     Path->RttVariance = Path->SmoothedRtt / 2;
     Path->EcnValidationState =
@@ -517,6 +517,7 @@ QuicConnGetPathForPacket(
     }
     Path->Binding = ActivePath->Binding;
     QuicCopyRouteInfo(&Path->Route, Packet->Route);
+    QuicPathSetInitialMtu(Path, Connection->Settings.MinimumMtu);
     QuicPathValidate(Path);
 
     return Path;
