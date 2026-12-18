@@ -1305,6 +1305,73 @@ TEST_F(TlsTest, HandshakeResumption)
     ASSERT_EQ((uint32_t)0, ServerContext2.ReceivedSessionTicket.Length); // TODO - Refactor to send non-zero length ticket
 }
 
+#ifdef QUIC_TEST_OPENSSL_FLAGS
+TEST_P(TlsTest, ClientCertificateResumption)
+{
+    const bool ReuseCredentials = GetParam();
+    auto ClientCred = *ClientCertParams;
+    ClientCred.Flags |= QUIC_CREDENTIAL_FLAG_CLIENT;
+    CxPlatSecConfig ClientConfig;
+    ClientConfig.Load(&ClientCred);
+    const auto Flags =
+        QUIC_CREDENTIAL_FLAG_REQUIRE_CLIENT_AUTHENTICATION |
+        QUIC_CREDENTIAL_FLAG_DEFER_CERTIFICATE_VALIDATION |
+        QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED;
+    CxPlatServerSecConfig ServerConfig(Flags), OtherConfig(Flags);
+    QUIC_TICKET_KEY_CONFIG Key = {};
+    Key.MaterialLength = sizeof(Key.Material);
+    VERIFY_QUIC_SUCCESS(CxPlatRandom(sizeof(Key.Material), Key.Material));
+    VERIFY_QUIC_SUCCESS(CxPlatTlsSecConfigSetTicketKeys(ServerConfig, &Key, 1));
+    VERIFY_QUIC_SUCCESS(CxPlatTlsSecConfigSetTicketKeys(OtherConfig, &Key, 1));
+
+    TlsContext ServerContext, ClientContext;
+    ClientContext.InitializeClient(ClientConfig);
+    ServerContext.InitializeServer(ServerConfig);
+    ServerContext.ExpectedValidationStatus = QUIC_STATUS_CERT_UNTRUSTED_ROOT;
+    DoHandshake(ServerContext, ClientContext, DefaultFragmentSize, true);
+    ASSERT_TRUE(ServerContext.ReceivedPeerCertificate);
+    ASSERT_NE(nullptr, ClientContext.ReceivedSessionTicket.Buffer);
+
+    TlsContext ServerContext2, ClientContext2;
+    ClientContext2.InitializeClient(ClientConfig, false, 64, &ClientContext.ReceivedSessionTicket);
+    ServerContext2.InitializeServer(ReuseCredentials ? ServerConfig : OtherConfig);
+    ServerContext2.ExpectedValidationStatus = QUIC_STATUS_CERT_UNTRUSTED_ROOT;
+    DoHandshake(ServerContext2, ClientContext2);
+    ASSERT_EQ(ReuseCredentials, !!ClientContext2.State.SessionResumed);
+    ASSERT_EQ(ReuseCredentials, !!ServerContext2.State.SessionResumed);
+    ASSERT_EQ(ReuseCredentials, ServerContext2.ReceivedSessionTicket.Buffer != nullptr);
+    ASSERT_EQ(!ReuseCredentials, ServerContext2.ReceivedPeerCertificate);
+}
+
+TEST_F(TlsTest, ClientCertificateResumptionWithoutCertificate)
+{
+    CxPlatClientSecConfig ClientConfig;
+    CxPlatServerSecConfig ServerConfig(
+        QUIC_CREDENTIAL_FLAG_REQUIRE_CLIENT_AUTHENTICATION |
+        QUIC_CREDENTIAL_FLAG_DEFER_CERTIFICATE_VALIDATION |
+        QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED);
+    TlsContext ServerContext, ClientContext;
+    ClientContext.InitializeClient(ClientConfig);
+    ServerContext.InitializeServer(ServerConfig);
+    ServerContext.ExpectNullCertificate = TRUE;
+    ServerContext.ExpectedValidationStatus = QUIC_STATUS_CERT_NO_CERT;
+    DoHandshake(ServerContext, ClientContext, DefaultFragmentSize, true);
+    ASSERT_TRUE(ServerContext.ReceivedPeerCertificate);
+    ASSERT_NE(nullptr, ClientContext.ReceivedSessionTicket.Buffer);
+
+    TlsContext ServerContext2, ClientContext2;
+    ClientContext2.InitializeClient(ClientConfig, false, 64, &ClientContext.ReceivedSessionTicket);
+    ServerContext2.InitializeServer(ServerConfig);
+    ServerContext2.ExpectNullCertificate = TRUE;
+    ServerContext2.ExpectedValidationStatus = QUIC_STATUS_CERT_NO_CERT;
+    DoHandshake(ServerContext2, ClientContext2);
+    ASSERT_FALSE(ClientContext2.State.SessionResumed);
+    ASSERT_FALSE(ServerContext2.State.SessionResumed);
+    ASSERT_EQ(nullptr, ServerContext2.ReceivedSessionTicket.Buffer);
+    ASSERT_TRUE(ServerContext2.ReceivedPeerCertificate);
+}
+#endif
+
 TEST_F(TlsTest, HandshakeResumptionRejection)
 {
     CxPlatClientSecConfig ClientConfig;
