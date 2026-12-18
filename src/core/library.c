@@ -1269,10 +1269,16 @@ QuicLibrarySetGlobalParam(
 
     case QUIC_PARAM_GLOBAL_EXECUTION_CONFIG: {
         if (BufferLength == 0) {
+            CxPlatLockAcquire(&MsQuicLib.Lock);
+            if (MsQuicLib.LazyInitComplete) {
+                CxPlatLockRelease(&MsQuicLib.Lock);
+                return QUIC_STATUS_INVALID_STATE;
+            }
             if (MsQuicLib.ExecutionConfig != NULL) {
                 CXPLAT_FREE(MsQuicLib.ExecutionConfig, QUIC_POOL_EXECUTION_CONFIG);
                 MsQuicLib.ExecutionConfig = NULL;
             }
+            CxPlatLockRelease(&MsQuicLib.Lock);
             return QUIC_STATUS_SUCCESS;
         }
 
@@ -1700,30 +1706,27 @@ QuicLibraryGetGlobalParam(
         break;
 
     case QUIC_PARAM_GLOBAL_EXECUTION_CONFIG: {
+        CxPlatLockAcquire(&MsQuicLib.Lock);
         if (MsQuicLib.ExecutionConfig == NULL) {
             *BufferLength = 0;
             Status = QUIC_STATUS_SUCCESS;
-            break;
+        } else {
+            const uint32_t ConfigLength =
+                QUIC_GLOBAL_EXECUTION_CONFIG_MIN_SIZE +
+                sizeof(uint16_t) * MsQuicLib.ExecutionConfig->ProcessorCount;
+
+            if (*BufferLength < ConfigLength) {
+                *BufferLength = ConfigLength;
+                Status = QUIC_STATUS_BUFFER_TOO_SMALL;
+            } else if (Buffer == NULL) {
+                Status = QUIC_STATUS_INVALID_PARAMETER;
+            } else {
+                *BufferLength = ConfigLength;
+                CxPlatCopyMemory(Buffer, MsQuicLib.ExecutionConfig, ConfigLength);
+                Status = QUIC_STATUS_SUCCESS;
+            }
         }
-
-        const uint32_t ConfigLength =
-            QUIC_GLOBAL_EXECUTION_CONFIG_MIN_SIZE +
-            sizeof(uint16_t) * MsQuicLib.ExecutionConfig->ProcessorCount;
-
-        if (*BufferLength < ConfigLength) {
-            *BufferLength = ConfigLength;
-            Status = QUIC_STATUS_BUFFER_TOO_SMALL;
-            break;
-        }
-
-        if (Buffer == NULL) {
-            Status = QUIC_STATUS_INVALID_PARAMETER;
-            break;
-        }
-
-        *BufferLength = ConfigLength;
-        CxPlatCopyMemory(Buffer, MsQuicLib.ExecutionConfig, ConfigLength);
-        Status = QUIC_STATUS_SUCCESS;
+        CxPlatLockRelease(&MsQuicLib.Lock);
         break;
     }
 
