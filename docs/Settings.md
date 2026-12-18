@@ -160,7 +160,27 @@ These parameters are accessed by calling [GetParam](./api/GetParam.md) or [SetPa
 | `QUIC_PARAM_CONFIGURATION_TICKET_KEYS`<br> 1                     | QUIC_TICKET_KEY_CONFIG[]               | Set-only  | Resumption ticket encryption keys. Server-side only.                                                              |
 | `QUIC_PARAM_CONFIGURATION_VERSION_SETTINGS`<br> 2                | QUIC_VERSIONS_SETTINGS                 | Both      | Change version settings for all connections on the configuration.                                                 |
 | `QUIC_PARAM_CONFIGURATION_SCHANNEL_CREDENTIAL_ATTRIBUTE_W`<br> 3 | QUIC_SCHANNEL_CREDENTIAL_ATTRIBUTE_W   | Set-only  | Calls `SetCredentialsAttributesW` with the supplied attribute and buffer on the credential handle. Schannel-only. Only valid once the credential has been loaded.  |
+| `QUIC_PARAM_CONFIGURATION_CLIENT_SIGNATURE_ALGORITHMS`<br> 7 (preview) | const char* | Set-only | [Signature schemes for client authentication](#client-signature-algorithms) on OpenSSL servers. |
 | `QUIC_PARAM_CONFIGURATION_VERSION_NEG_ENABLED`<br> (preview)     | uint8_t (BOOLEAN)                      | Both      | Enables the version negotiation extension for all client connections on the configuration. |
+
+### Client signature algorithms
+
+An OpenSSL server can restrict the `signature_algorithms` extension in its TLS 1.3 `CertificateRequest`. This setting leaves the server's own certificate and signature selection unchanged. By default OpenSSL selects the list.
+
+Load credentials with `QUIC_CREDENTIAL_FLAG_REQUIRE_CLIENT_AUTHENTICATION` and set the parameter before the first connection uses the configuration. Pass a nonempty, colon-separated list of [OpenSSL signature scheme names](https://docs.openssl.org/master/man3/SSL_CTX_set1_sigalgs/) including the terminating NUL. For example, to request only ML-DSA-44 on a build that supports it, use
+
+```c
+const char Algorithms[] = "mldsa44";
+QUIC_STATUS Status = MsQuic->SetParam(
+    Configuration,
+    QUIC_PARAM_CONFIGURATION_CLIENT_SIGNATURE_ALGORITHMS,
+    sizeof(Algorithms),
+    Algorithms);
+```
+
+Check the return status before accepting connections. An invalid list or optional `?` prefix returns `QUIC_STATUS_INVALID_PARAMETER`. Setting the parameter before loading credentials or after the first connection starts returns `QUIC_STATUS_INVALID_STATE`. Clients, servers without client authentication, Schannel and QuicTLS return `QUIC_STATUS_NOT_SUPPORTED`.
+
+This parameter does not change application certificate validation or cause a new certificate request on a resumed session.
 
 ## Listener Parameters
 

@@ -39,3 +39,7 @@ TODO
 
 - [StreamProvideReceiveBuffers](api/StreamProvideReceiveBuffers.md)
 - [QUIC_API_ENABLE_PREVIEW_FEATURES](api/QUIC_STREAM_EVENT.md#quic_stream_event_receive_buffer_needed)
+
+### Client authentication on OpenSSL servers
+
+Set [QUIC_PARAM_CONFIGURATION_CLIENT_SIGNATURE_ALGORITHMS](Settings.md#client-signature-algorithms) to select the signature schemes requested from clients.
