@@ -953,6 +953,24 @@ TEST_P(WithFamilyArgs, LocalPathChanges) {
     }
 }
 
+TEST_P(WithFamilyArgs, PathRetrainAfterLocalAddrChange) {
+    TestLoggerT<ParamType> Logger("QuicTestPathRetrainAfterLocalAddrChange", GetParam());
+    if (TestingKernelMode) {
+        ASSERT_TRUE(InvokeKernelTest(FUNC(QuicTestPathRetrainAfterLocalAddrChange), GetParam()));
+    } else {
+        QuicTestPathRetrainAfterLocalAddrChange(GetParam());
+    }
+}
+
+TEST_P(WithFamilyArgs, MtuRetrainAfterLocalAddrChange) {
+    TestLoggerT<ParamType> Logger("QuicTestMtuRetrainAfterLocalAddrChange", GetParam());
+    if (TestingKernelMode) {
+        ASSERT_TRUE(InvokeKernelTest(FUNC(QuicTestMtuRetrainAfterLocalAddrChange), GetParam()));
+    } else {
+        QuicTestMtuRetrainAfterLocalAddrChange(GetParam());
+    }
+}
+
 TEST(Mtu, Settings) {
     TestLogger Logger("QuicTestMtuSettings");
     if (TestingKernelMode) {

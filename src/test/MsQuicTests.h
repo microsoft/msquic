@@ -167,12 +167,18 @@ struct MtuArgs {
     uint8_t RaiseMinimum;
 };
 void QuicTestMtuDiscovery(const MtuArgs& Params);
+void QuicTestMtuRetrainAfterLocalAddrChange(const FamilyArgs& Params);
 
 //
 // Path tests
 //
 void
 QuicTestLocalPathChanges(
+    const FamilyArgs& Params
+    );
+
+void
+QuicTestPathRetrainAfterLocalAddrChange(
     const FamilyArgs& Params
     );
 

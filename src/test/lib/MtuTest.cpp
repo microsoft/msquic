@@ -363,3 +363,76 @@ QuicTestMtuDiscovery(const MtuArgs& Params)
     TEST_QUIC_SUCCEEDED(Listener.LastConnection->GetStatistics(&ServerStats));
     TEST_EQUAL(ServerExpectedMtu, ServerStats.SendPathMtu);
 }
+
+static
+uint16_t
+WaitForSendPathMtu(
+    _In_ const MsQuicConnection& Connection,
+    _In_ uint16_t ExpectedMtu
+    )
+{
+    const uint32_t PollIntervalMs = 10;
+    QUIC_STATISTICS_V2 Stats;
+    CxPlatZeroMemory(&Stats, sizeof(Stats));
+    for (uint32_t WaitedMs = 0; WaitedMs < TestWaitTimeout; WaitedMs += PollIntervalMs) {
+        if (QUIC_FAILED(Connection.GetStatistics(&Stats))) {
+            return 0;
+        }
+        if (Stats.SendPathMtu == ExpectedMtu) {
+            break;
+        }
+        CxPlatSleep(PollIntervalMs);
+    }
+    return Stats.SendPathMtu;
+}
+
+void
+QuicTestMtuRetrainAfterLocalAddrChange(const FamilyArgs& Params)
+{
+    const int Family = Params.Family;
+
+    MsQuicRegistration Registration(true);
+    TEST_QUIC_SUCCEEDED(Registration.GetInitStatus());
+
+    const uint16_t MinimumMtu = 1248;
+#if defined(QUIC_API_ENABLE_PREVIEW_FEATURES)
+    const uint16_t MaximumMtu = UseQTIP ? 1488 : 1500;
+#else
+    const uint16_t MaximumMtu = 1500;
+#endif
+
+    MsQuicAlpn Alpn("MsQuicTest");
+    MsQuicSettings Settings;
+    Settings.SetMinimumMtu(MinimumMtu).SetMaximumMtu(MaximumMtu).SetIdleTimeoutMs(30000).SetDisconnectTimeoutMs(30000);
+
+    MsQuicConfiguration ServerConfiguration(Registration, Alpn, Settings, ServerSelfSignedCredConfig);
+    TEST_QUIC_SUCCEEDED(ServerConfiguration.GetInitStatus());
+
+    MsQuicCredentialConfig ClientCredConfig;
+    MsQuicConfiguration ClientConfiguration(Registration, Alpn, Settings, ClientCredConfig);
+    TEST_QUIC_SUCCEEDED(ClientConfiguration.GetInitStatus());
+
+    MsQuicAutoAcceptListener Listener(Registration, ServerConfiguration, MsQuicConnection::NoOpCallback);
+    TEST_QUIC_SUCCEEDED(Listener.GetInitStatus());
+    QUIC_ADDRESS_FAMILY QuicAddrFamily = (Family == 4) ? QUIC_ADDRESS_FAMILY_INET : QUIC_ADDRESS_FAMILY_INET6;
+    QuicAddr ServerLocalAddr(QuicAddrFamily);
+    TEST_QUIC_SUCCEEDED(Listener.Start(Alpn, &ServerLocalAddr.SockAddr));
+    TEST_QUIC_SUCCEEDED(Listener.GetLocalAddr(ServerLocalAddr));
+
+    MsQuicConnection Connection(Registration);
+    TEST_QUIC_SUCCEEDED(Connection.GetInitStatus());
+    TEST_QUIC_SUCCEEDED(Connection.Start(ClientConfiguration, ServerLocalAddr.GetFamily(), QUIC_TEST_LOOPBACK_FOR_AF(ServerLocalAddr.GetFamily()), ServerLocalAddr.GetPort()));
+    TEST_TRUE(Connection.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
+    TEST_TRUE(Connection.HandshakeComplete);
+
+    TEST_EQUAL(MaximumMtu, WaitForSendPathMtu(Connection, MaximumMtu));
+
+    MtuDropHelper ClientDropper(0, ServerLocalAddr.GetPort(), MinimumMtu);
+
+    QuicAddr NewLocalAddr(QuicAddrFamily);
+    TEST_QUIC_SUCCEEDED(Connection.SetLocalAddr(NewLocalAddr));
+
+    QUIC_STATISTICS_V2 ClientStats;
+    TEST_QUIC_SUCCEEDED(Connection.GetStatistics(&ClientStats));
+    TEST_EQUAL(MinimumMtu, ClientStats.SendPathMtu);
+}
