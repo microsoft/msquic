@@ -198,7 +198,6 @@ DataPathInitialize(
     )
 {
     UNREFERENCED_PARAMETER(TcpCallbacks);
-    UNREFERENCED_PARAMETER(InitConfig);
 
     if (NewDatapath == NULL) {
         return QUIC_STATUS_INVALID_PARAMETER;
@@ -248,6 +247,9 @@ DataPathInitialize(
     Datapath->Features |= CXPLAT_DATAPATH_FEATURE_TCP;
     CxPlatRefInitializeEx(&Datapath->RefCount, Datapath->PartitionCount);
     CxPlatDataPathCalculateFeatureSupport(Datapath);
+    if (InitConfig->DisableSendSegmentation) {
+        Datapath->Features &= ~CXPLAT_DATAPATH_FEATURE_SEND_SEGMENTATION;
+    }
 
     if (Datapath->Features & CXPLAT_DATAPATH_FEATURE_SEND_SEGMENTATION) {
         Datapath->SendDataSize = sizeof(CXPLAT_SEND_DATA);
@@ -2124,14 +2126,14 @@ SendDataAllocBuffer(
     CXPLAT_DBG_ASSERT(MaxBufferLength > 0);
     CxPlatSendDataFinalizeSendBuffer(SendData);
     CXPLAT_DBG_ASSERT(SendData->SegmentSize == 0 || SendData->SegmentSize >= MaxBufferLength);
-    CXPLAT_DBG_ASSERT(SendData->TotalSize + MaxBufferLength <= sizeof(SendData->Buffer));
+    if (SendData->ClientBuffer.Buffer == NULL ||
+        SendData->TotalSize + MaxBufferLength > sizeof(SendData->Buffer)) {
+        SendData->ClientBuffer.Buffer = NULL;
+        return NULL;
+    }
     CXPLAT_DBG_ASSERT(
         SendData->SegmentationSupported ||
         SendData->BufferCount < SendData->SocketContext->DatapathPartition->Datapath->SendIoVecCount);
-    UNREFERENCED_PARAMETER(MaxBufferLength);
-    if (SendData->ClientBuffer.Buffer == NULL) {
-        return NULL;
-    }
     SendData->ClientBuffer.Length = MaxBufferLength;
     return &SendData->ClientBuffer;
 }

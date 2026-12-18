@@ -13,6 +13,7 @@ Abstract:
 
 #include "main.h"
 #include "quic_datapath.h"
+#include <memory>
 
 #include "msquic.h"
 #ifdef QUIC_CLOG
@@ -462,12 +463,14 @@ struct CxPlatDataPath {
         _In_opt_ const CXPLAT_UDP_DATAPATH_CALLBACKS* UdpCallbacks,
         _In_opt_ const CXPLAT_TCP_DATAPATH_CALLBACKS* TcpCallbacks = nullptr,
         _In_ uint32_t ClientRecvContextLength = 0,
-        _In_opt_ QUIC_GLOBAL_EXECUTION_CONFIG* Config = nullptr
+        _In_opt_ QUIC_GLOBAL_EXECUTION_CONFIG* Config = nullptr,
+        _In_opt_ const CXPLAT_DATAPATH_INIT_CONFIG* DatapathInitConfig = nullptr
         ) noexcept
     {
         WorkerPool =
             CxPlatWorkerPoolCreate(Config ? Config : &DefaultExecutionConfig, CXPLAT_WORKER_POOL_REF_TOOL);
-        CXPLAT_DATAPATH_INIT_CONFIG InitConfig = {0};
+        CXPLAT_DATAPATH_INIT_CONFIG InitConfig =
+            DatapathInitConfig != nullptr ? *DatapathInitConfig : CXPLAT_DATAPATH_INIT_CONFIG{0};
         InitConfig.EnableDscpOnRecv = TRUE;
         InitStatus =
             CxPlatDataPathInitialize(
@@ -851,6 +854,44 @@ TEST_P(DataPathTest, UdpData)
     Client.Send(ClientSendData);
     ASSERT_TRUE(CxPlatEventWaitWithTimeout(RecvContext.ClientCompletion, 2000));
 }
+
+#if defined(__linux__)
+TEST_F(DataPathTest, UdpNonGsoSendBufferBounds)
+{
+    CXPLAT_DATAPATH_INIT_CONFIG InitConfig = {0};
+    InitConfig.DisableSendSegmentation = TRUE;
+    CxPlatDataPath Datapath(&EmptyUdpCallbacks, nullptr, 0, nullptr, &InitConfig);
+    VERIFY_QUIC_SUCCESS(Datapath.GetInitStatus());
+    ASSERT_FALSE(Datapath.IsSupported(CXPLAT_DATAPATH_FEATURE_SEND_SEGMENTATION));
+
+    auto LocalAddress = GetNewLocalIPv4(false);
+    CxPlatSocket Socket(Datapath, &LocalAddress.SockAddr);
+    VERIFY_QUIC_SUCCESS(Socket.GetInitStatus());
+
+    constexpr uint16_t DatagramLength = MAX_UDP_PAYLOAD_LENGTH;
+    constexpr uint32_t BufferCapacity =
+        UINT16_MAX - CXPLAT_MIN_IPV4_HEADER_SIZE - CXPLAT_UDP_HEADER_SIZE;
+    const uint32_t FullDatagramCount = BufferCapacity / DatagramLength - 1;
+    CXPLAT_SEND_CONFIG SendConfig = {
+        &Socket.Route, DatagramLength, CXPLAT_ECN_NON_ECT, 0, 0 };
+    std::unique_ptr<CXPLAT_SEND_DATA, decltype(&CxPlatSendDataFree)> SendData(
+        CxPlatSendDataAlloc(Socket, &SendConfig), CxPlatSendDataFree);
+    ASSERT_NE(nullptr, SendData);
+
+    for (uint32_t i = 0; i < FullDatagramCount; ++i) {
+        ASSERT_NE(nullptr, CxPlatSendDataAllocBuffer(SendData.get(), DatagramLength));
+    }
+
+    auto Buffer = CxPlatSendDataAllocBuffer(SendData.get(), DatagramLength);
+    ASSERT_NE(nullptr, Buffer);
+    // The previous short datagram fits again, but a full-sized one does not.
+    Buffer->Length =
+        static_cast<uint16_t>((BufferCapacity - FullDatagramCount * DatagramLength) / 2);
+
+    ASSERT_EQ(nullptr, CxPlatSendDataAllocBuffer(SendData.get(), DatagramLength));
+    EXPECT_TRUE(CxPlatSendDataIsFull(SendData.get()));
+}
+#endif
 
 #ifdef _WIN32
 TEST_P(DataPathTest, UdpDataShareCibirUdpPort) {
