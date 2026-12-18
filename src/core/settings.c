@@ -628,7 +628,7 @@ QuicSettingApply(
         uint16_t MinimumMtu =
             Destination->IsSet.MinimumMtu ? Destination->MinimumMtu : QUIC_DPLPMTUD_MIN_MTU;
         uint16_t MaximumMtu =
-            Destination->IsSet.MaximumMtu ? Destination->MaximumMtu : CXPLAT_MAX_MTU;
+            Destination->IsSet.MaximumMtu ? Destination->MaximumMtu : QUIC_DPLPMTUD_DEFAULT_MAX_MTU;
         if (Source->IsSet.MinimumMtu && (!Destination->IsSet.MinimumMtu || OverWrite)) {
             MinimumMtu = Source->MinimumMtu;
             if (MinimumMtu < QUIC_DPLPMTUD_MIN_MTU) {

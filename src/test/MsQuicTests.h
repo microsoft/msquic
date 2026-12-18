@@ -168,6 +168,12 @@ struct MtuArgs {
 };
 void QuicTestMtuDiscovery(const MtuArgs& Params);
 
+struct MtuJumboArgs {
+    int Family;
+    uint16_t PathMtu;
+};
+void QuicTestMtuDiscoveryJumbo(const MtuJumboArgs& Params);
+
 //
 // Path tests
 //
