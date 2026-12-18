@@ -58,7 +58,7 @@ Alias | Usage | Meaning
 ip, af | `-ip:<0,4,6>` | A address family hint for resolving the hostname to IP address.
 port | `-port:<value>` | The UDP port of the remote peer.
 cibir | `-cibir:<hex_bytes>` | The well-known CIBIR identifier.
-incttarget | `-inctarget:<0,1>` | Set to 1 to append core index to target hostname.
+inctarget, incrementtarget | `-inctarget:<0,1>` | Set to 1 to append core index to target hostname.
 
 ## Local Options
 
@@ -70,7 +70,7 @@ threads | `-threads:<value>` | The max number of worker threads to use.
 affinitize | `-affinitize:<0,1>` | Affinitizes worker threads to a core.
 comp | `-comp:<value>` | The network compartment ID to run in. **Windows Only**
 bind | `-bind:<addr(s)>` | The local IP address(es)/port(s) to bind to.
-share | `-share:<0,1>` | Set to 1 to append core index to target hostname.
+share | `-share:<0,1>` | Set to 1 to share the same local UDP bindings.
 
 ## General Configuration Options
 
@@ -98,7 +98,7 @@ Alias | Usage | Meaning
 conns | `-conns:<value>` | The number of connections to use.
 streams, requests | `-streams:<value>` | The number of streams to send on at a time.
 upload, up, request | `-upload:<value>[units]` | The length of bytes (or optional time or length unit) to send on each stream.
-download, down, response | `-download:<value>[units]` | The length of bytes (or optional time or length unit) to receive on each stream.
+download, down, response | `-download:<value>[units]` | The length of bytes to receive on each stream.
 iosize | `-iosize:<value>` | The size of each send request queued.
 rconn, rc | `-rconn:<0,1>` | Repeat the scenario at the connection level.
 rstream, rs | `-rstream:<0,1>` | Repeat the scenario at the stream level.
@@ -115,7 +115,7 @@ Download: 2996595053 bytes @ 4793496 kbps (5001.101 ms).
 App Main returning status 0
 ```
 
-Upload for 1 MB on 10 different streams, printing throughput information
+Upload for 10 MB on 10 different streams, printing throughput information
 ```
 > secnetperf -target:localhost -exec:maxtput -up:10mb -streams:10 -ptput:1
 Started!
