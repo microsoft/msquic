@@ -196,8 +196,22 @@ clog_stdout(struct clog_param ** head, const char * format, ...)
 
 #if defined(QUIC_EVENTS_STDOUT) || defined(QUIC_LOGS_STUB)
 
-#define QuicTrace(Name, Fmt, ...)                                              \
-    clog((Fmt " [" #Name ":%s:%d]\n"), ##__VA_ARGS__, __FILE__, __LINE__)
+//
+// _QuicTraceExpand solves two issues:
+// It forwards Fmt together with the optional values so appending __FILE__ and
+// __LINE__ never follows an empty __VA_ARGS__. This avoids the extra comma
+// emitted by the traditional MSVC preprocessor for argument-free traces.
+//
+// Traditional MSVC also packs forwarded __VA_ARGS__ into one macro argument.
+// _QuicTraceExpand forces an extra expansion/rescan so _QuicTrace receives
+// Fmt separately from the values. Without it, a call such as
+// QuicTrace(Test, "%d", n) incorrectly binds both "%d" and n to Fmt.
+//
+#define _QuicTraceExpand(X) X
+#define _QuicTrace(Name, Fmt, ...)                                             \
+    clog((Fmt " [" #Name ":%s:%d]\n"), __VA_ARGS__)
+#define QuicTrace(Name, ...)                                                   \
+    _QuicTraceExpand(_QuicTrace(Name, __VA_ARGS__, __FILE__, __LINE__))
 
 #define QuicTraceEvent(Name, Fmt, ...) QuicTrace(Name, Fmt, ##__VA_ARGS__)
 
