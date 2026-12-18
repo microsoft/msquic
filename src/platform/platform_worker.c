@@ -686,7 +686,7 @@ CxPlatRunExecutionContexts(
         EC = &Context->Entry.Next;
     } while (*EC != NULL);
 
-    if (NextTime == 0) {
+    if (NextTime <= Worker->State.TimeNow) {
         Worker->State.WaitTime = 0;
     } else if (NextTime != UINT64_MAX) {
         uint64_t Diff = NextTime - Worker->State.TimeNow;
