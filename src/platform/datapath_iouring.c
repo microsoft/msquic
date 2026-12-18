@@ -316,7 +316,7 @@ CxPlatCreateBufferPool(
 
     Result = io_uring_register_buf_ring(&DatapathPartition->EventQ->Ring, &reg, 0);
     if (Result) {
-        Status = errno;
+        Status = (QUIC_STATUS)(-Result);
         QuicTraceEvent(
             DatapathErrorStatus,
             "[data][%p] ERROR, %u, %s.",
