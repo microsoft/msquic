@@ -209,6 +209,10 @@ These parameters are accessed by calling [GetParam](./api/GetParam.md) or [SetPa
 | `QUIC_PARAM_CONN_NETWORK_STATISTICS` <br> 32      | QUIC_NETWORK_STATISTICS       | Get-only  | Returns Connection level network statistics |
 | `QUIC_PARAM_CONN_CLOSE_ASYNC` <br> 26      | uint8_t (BOOLEAN)      | Both  | The desired connection close behavior. Defaults to false (synchronous). |
 
+### QUIC_PARAM_CONN_TLS_SECRETS
+
+The supplied `QUIC_TLS_SECRETS` buffer is zeroed when the parameter is set and populated as handshake secrets become available. It must remain valid while the handshake is in progress; do not reuse or free it before `QUIC_CONNECTION_EVENT_CONNECTED`. Check the `IsSet` bits before reading each secret. See [Network Troubleshooting](Diagnostics.md#network-troubleshooting) for an example.
+
 ### QUIC_PARAM_CONN_STATISTICS_V2
 
 Querying the `QUIC_STATISTICS_V2` struct via `QUIC_PARAM_CONN_STATISTICS_V2` or `QUIC_PARAM_CONN_STATISTICS_V2_PLAT` should be aware of possible changes in the size of the struct, depending on the version of MsQuic the app using at runtime, not just what it was compiled against.

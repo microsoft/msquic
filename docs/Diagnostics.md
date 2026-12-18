@@ -332,6 +332,9 @@ if (SslKeyLogFile != NULL) {
     // Check for errors...
 }
 ```
+
+`SetParam` zeroes the structure, and MsQuic sets the corresponding `IsSet` bit as each secret is populated. Check that bit before reading a field. Keep `ClientSecrets` alive while the handshake is in progress; waiting until `QUIC_CONNECTION_EVENT_CONNECTED` before reusing or freeing it is a safe choice because MsQuic can continue writing secrets before that event. The example below writes the log at the Connected event. Fields for early data or other unused TLS modes can remain unset when they do not apply.
+
 2. Write the file when the connection succeeds (event `QUIC_CONNECTION_EVENT_CONNECTED`).
 ```c
 // On your connection callback function
