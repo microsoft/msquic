@@ -510,8 +510,12 @@ ExecuteTestRequest(
 #ifdef QUIC_TEST_DATAPATH_HOOKS_ENABLED
     RegisterTestFunction(QuicTestEcn);
     RegisterTestFunction(QuicTestLocalPathChanges);
+    RegisterTestFunction(QuicTestPathRetrainAfterLocalAddrChange);
+    RegisterTestFunction(QuicTestRebindWithPacketsInFlight);
     RegisterTestFunction(QuicTestMtuSettings);
     RegisterTestFunction(QuicTestMtuDiscovery);
+    RegisterTestFunction(QuicTestMtuRetrainAfterLocalAddrChange);
+    RegisterTestFunction(QuicTestMtuRetrainAfterSendStall);
 #endif // QUIC_TEST_DATAPATH_HOOKS_ENABLED
     RegisterTestFunction(QuicTestValidAlpnLengths);
     RegisterTestFunction(QuicTestInvalidAlpnLengths);

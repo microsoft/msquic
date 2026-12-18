@@ -1075,6 +1075,9 @@ QuicStreamWriteStreamFrames(
         }
 
         if (Stream->MaxSentLength < Right) {
+            if (Stream->UnAckedOffset == Stream->MaxSentLength) {
+                Stream->SendProgressTimeUs = CxPlatTimeUs64();
+            }
             Send->OrderedStreamBytesSent += Right - Stream->MaxSentLength;
             CXPLAT_DBG_ASSERT(Send->OrderedStreamBytesSent <= Send->PeerMaxData);
             Stream->MaxSentLength = Right;
@@ -1276,6 +1279,12 @@ QuicStreamOnLoss(
         // received acks for enough data.
         //
         return FALSE;
+    }
+
+    if (Stream->UnAckedOffset < Stream->MaxSentLength &&
+        CxPlatTimeDiff64(Stream->SendProgressTimeUs, CxPlatTimeUs64()) >=
+            QuicConnGetSendStallTimeoutUs(Stream->Connection)) {
+        Stream->Connection->LossDetection.SendStallDetected = TRUE;
     }
 
     uint32_t AddSendFlags = 0;
@@ -1499,6 +1508,7 @@ QuicStreamOnAck(
         if (Stream->UnAckedOffset < FollowingOffset) {
 
             Stream->UnAckedOffset = FollowingOffset;
+            Stream->SendProgressTimeUs = CxPlatTimeUs64();
 
             //
             // Delete any SACKs that UnAckedOffset caught up to.

@@ -6597,6 +6597,8 @@ QuicConnParamSet(
                     &QuicPathGetActive(&Connection->Paths)->Route.LocalAddress));
 
             QuicSendSetSendFlag(&Connection->Send, QUIC_CONN_SEND_FLAG_PING);
+
+            QuicPathRetrain(Connection, QuicPathGetActive(&Connection->Paths));
         }
 
         Status = QUIC_STATUS_SUCCESS;

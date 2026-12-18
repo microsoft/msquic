@@ -1770,6 +1770,18 @@ QuicConnParamGet(
         void* Buffer
     );
 
+_IRQL_requires_max_(DISPATCH_LEVEL)
+QUIC_INLINE
+uint64_t
+QuicConnGetSendStallTimeoutUs(
+    _In_ const QUIC_CONNECTION* Connection
+    )
+{
+    return
+        MS_TO_US((uint64_t)Connection->Settings.DisconnectTimeoutMs) /
+        QUIC_SEND_STALL_TIMEOUT_DIVISOR;
+}
+
 //
 // Get the max MTU for a specific path.
 //

@@ -382,6 +382,20 @@ QuicPathUpdateQeo(
     _In_ CXPLAT_QEO_OPERATION Operation
     );
 
+_IRQL_requires_max_(PASSIVE_LEVEL)
+void
+QuicPathResetMtu(
+    _In_ QUIC_CONNECTION* Connection,
+    _In_ QUIC_PATH* Path
+    );
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+void
+QuicPathRetrain(
+    _In_ QUIC_CONNECTION* Connection,
+    _In_ QUIC_PATH* Path
+    );
+
 #if defined(__cplusplus)
 }
 #endif

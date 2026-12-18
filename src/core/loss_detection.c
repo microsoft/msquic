@@ -85,6 +85,33 @@ QuicLossDetectionInitializeInternalState(
     LossDetection->TimeOfLastAckedPacketSent = 0;
     LossDetection->AdjustedLastAckedTime = 0;
     LossDetection->ProbeCount = 0;
+    LossDetection->SendStallDetected = FALSE;
+    LossDetection->SendStallMtuReset = FALSE;
+    LossDetection->SendStallMtuResetTimeUs = 0;
+}
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+void
+QuicLossDetectionResetMtuOnSendStall(
+    _In_ QUIC_LOSS_DETECTION* LossDetection,
+    _In_ uint64_t TimeNow
+    )
+{
+    if (!LossDetection->SendStallDetected) {
+        return;
+    }
+    LossDetection->SendStallDetected = FALSE;
+
+    QUIC_CONNECTION* Connection = QuicLossDetectionGetConnection(LossDetection);
+    if (LossDetection->SendStallMtuReset &&
+        CxPlatTimeDiff64(LossDetection->SendStallMtuResetTimeUs, TimeNow) <
+            QuicConnGetSendStallTimeoutUs(Connection)) {
+        return;
+    }
+
+    LossDetection->SendStallMtuReset = TRUE;
+    LossDetection->SendStallMtuResetTimeUs = TimeNow;
+    QuicPathResetMtu(Connection, QuicPathGetActive(&Connection->Paths));
 }
 
 #if DEBUG
@@ -1587,6 +1614,7 @@ CheckSentPackets:
         // calculation for congestion events.
         //
         QuicLossDetectionDetectAndHandleLostPackets(LossDetection, TimeNow);
+        QuicLossDetectionResetMtuOnSendStall(LossDetection, TimeNow);
     }
 
     if (NewLargestAck || AckedRetransmittableBytes > 0) {
@@ -1861,6 +1889,7 @@ QuicLossDetectionProcessTimerOperation(
         if (!QuicLossDetectionDetectAndHandleLostPackets(LossDetection, TimeNow)) {
             QuicLossDetectionScheduleProbe(LossDetection);
         }
+        QuicLossDetectionResetMtuOnSendStall(LossDetection, TimeNow);
 
         QuicLossDetectionUpdateTimer(LossDetection, FALSE);
     }

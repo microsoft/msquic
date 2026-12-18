@@ -314,6 +314,8 @@ CXPLAT_STATIC_ASSERT(QUIC_INITIAL_PACKET_LENGTH >= QUIC_MIN_INITIAL_PACKET_LENGT
 //
 #define QUIC_DEFAULT_DISCONNECT_TIMEOUT         16000   // 16 seconds, in ms
 
+#define QUIC_SEND_STALL_TIMEOUT_DIVISOR         4
+
 //
 // The maximum allowable disconnect value that can be configured. Larger values
 // need more than 32-bits to perform converted-to-microsecond calculations.
