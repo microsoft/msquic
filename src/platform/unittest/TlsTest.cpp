@@ -6,6 +6,11 @@
 --*/
 
 #define _CRT_SECURE_NO_WARNINGS 1
+#ifdef QUIC_TEST_OPENSSL_SESSION
+#include <memory>
+#include <openssl/pem.h>
+#include <openssl/ssl.h>
+#endif
 #include "main.h"
 #include "msquic.h"
 #include "quic_tls.h"
@@ -254,15 +259,17 @@ protected:
         ClientCertParams = (QUIC_CREDENTIAL_CONFIG*)CxPlatGetSelfSignedCert(CXPLAT_SELF_SIGN_CERT_USER, TRUE, NULL);
         ASSERT_NE(nullptr, ClientCertParams);
 
+#ifdef QUIC_ENABLE_CA_CERTIFICATE_FILE_TESTS
         ServerCaCertificateFile = CxPlatGetSelfSignedCertCaCertificateFileName(FALSE);
         ClientCaCertificateFile = CxPlatGetSelfSignedCertCaCertificateFileName(TRUE);
         CaSelfSignedCertParams = (QUIC_CREDENTIAL_CONFIG*)CxPlatGetSelfSignedCert(CXPLAT_SELF_SIGN_CA_CERT_USER, FALSE, ClientCaCertificateFile);
         ASSERT_NE(nullptr, CaSelfSignedCertParams);
         CaSelfSignedCertParamsFlags = CaSelfSignedCertParams->Flags;
         CaClientCertParams = (QUIC_CREDENTIAL_CONFIG*)CxPlatGetSelfSignedCert(CXPLAT_SELF_SIGN_CA_CERT_USER, TRUE, ServerCaCertificateFile);
-        ASSERT_NE(nullptr, ClientCertParams);
+        ASSERT_NE(nullptr, CaClientCertParams);
 
         CaClientCertParams->Flags |= QUIC_CREDENTIAL_FLAG_NO_CERTIFICATE_VALIDATION;
+#endif
         ClientCertParams->Flags |= QUIC_CREDENTIAL_FLAG_NO_CERTIFICATE_VALIDATION;
 
 #ifndef QUIC_DISABLE_PFX_TESTS
@@ -288,6 +295,7 @@ protected:
         SelfSignedCertParams = nullptr;
         CxPlatFreeSelfSignedCert(ClientCertParams);
         ClientCertParams = nullptr;
+#ifdef QUIC_ENABLE_CA_CERTIFICATE_FILE_TESTS
         CxPlatFreeSelfSignedCert(CaSelfSignedCertParams);
         CaSelfSignedCertParams = nullptr;
         CxPlatFreeSelfSignedCert(CaClientCertParams);
@@ -296,6 +304,7 @@ protected:
         ServerCaCertificateFile = nullptr;
         CxPlatFreeSelfSignedCertCaFile(ClientCaCertificateFile);
         ClientCaCertificateFile = nullptr;
+#endif
 #ifndef QUIC_DISABLE_PFX_TESTS
         if (CertParamsFromFile != nullptr) {
             if (CertParamsFromFile->CertificatePkcs12->Asn1Blob) {
@@ -1281,6 +1290,43 @@ TEST_F(TlsTest, HandshakeParallel)
 }
 
 #ifndef QUIC_DISABLE_0RTT_TESTS
+#ifdef QUIC_TEST_OPENSSL_SESSION
+TEST_P(TlsTest, AcceptedCertificateResultSurvivesResumptionTicket)
+{
+    const bool DeferValidation = GetParam();
+    CxPlatClientSecConfig ClientConfig(
+        QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED |
+        QUIC_CREDENTIAL_FLAG_USE_PORTABLE_CERTIFICATES |
+        QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION |
+        (DeferValidation ? QUIC_CREDENTIAL_FLAG_DEFER_CERTIFICATE_VALIDATION :
+            QUIC_CREDENTIAL_FLAG_NO_CERTIFICATE_VALIDATION));
+    CxPlatServerSecConfig ServerConfig;
+    TlsContext ServerContext, ClientContext;
+    if (DeferValidation) {
+        ClientContext.ExpectedValidationStatus = QUIC_STATUS_CERT_UNTRUSTED_ROOT;
+    }
+    ClientContext.InitializeClient(ClientConfig);
+    ServerContext.InitializeServer(ServerConfig);
+    DoHandshake(ServerContext, ClientContext, DefaultFragmentSize, true);
+    ASSERT_TRUE(ClientContext.ReceivedPeerCertificate);
+    const QUIC_BUFFER& Ticket = ClientContext.ReceivedSessionTicket;
+    ASSERT_NE(nullptr, Ticket.Buffer);
+
+    std::unique_ptr<BIO, decltype(&BIO_free)> Bio(BIO_new_mem_buf(Ticket.Buffer, (int)Ticket.Length), BIO_free);
+    ASSERT_NE(nullptr, Bio);
+    std::unique_ptr<SSL_SESSION, decltype(&SSL_SESSION_free)> Session(
+        PEM_read_bio_SSL_SESSION(Bio.get(), nullptr, nullptr, nullptr), SSL_SESSION_free);
+    ASSERT_NE(nullptr, Session);
+    ASSERT_NE(nullptr, SSL_SESSION_get0_peer(Session.get()));
+    std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> Context(SSL_CTX_new(TLS_client_method()), SSL_CTX_free);
+    ASSERT_NE(nullptr, Context);
+    std::unique_ptr<SSL, decltype(&SSL_free)> Client(SSL_new(Context.get()), SSL_free);
+    ASSERT_NE(nullptr, Client);
+    ASSERT_EQ(1, SSL_set_session(Client.get(), Session.get()));
+    EXPECT_EQ(X509_V_OK, SSL_get_verify_result(Client.get()));
+}
+#endif
+
 TEST_F(TlsTest, HandshakeResumption)
 {
     CxPlatClientSecConfig ClientConfig;
