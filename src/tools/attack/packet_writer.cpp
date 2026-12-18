@@ -72,6 +72,13 @@ struct TlsContext
 
         CXPLAT_TLS_CONFIG Config = {0};
         Config.IsServer = FALSE;
+        //
+        // This tool builds one Initial datagram and resends it with fresh
+        // CIDs, so the ClientHello has to fit in one: WriteClientInitialPacket
+        // gives up with "Crypto Too Big!" otherwise, which is what an ML-KEM
+        // key share costs here.
+        //
+        Config.CompactKeyShare = TRUE;
         Config.SecConfig = SecConfig;
         Config.HkdfLabels = &HkdfLabels;
         Config.AlpnBuffer = AlpnListBuffer;
