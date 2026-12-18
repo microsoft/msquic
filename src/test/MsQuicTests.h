@@ -168,6 +168,7 @@ struct MtuArgs {
 };
 void QuicTestMtuDiscovery(const MtuArgs& Params);
 void QuicTestMtuRetrainAfterLocalAddrChange(const FamilyArgs& Params);
+void QuicTestMtuRetrainAfterSendStall(const FamilyArgs& Params);
 
 //
 // Path tests

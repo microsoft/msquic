@@ -638,3 +638,37 @@ QuicPathUpdateQeo(
             Path->ID);
     }
 }
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+void
+QuicPathResetMtu(
+    _In_ QUIC_CONNECTION* Connection,
+    _In_ QUIC_PATH* Path
+    )
+{
+    Path->Mtu = Connection->Settings.MinimumMtu;
+    Path->IsMinMtuValidated = FALSE;
+    QuicMtuDiscoveryPeerValidated(&Path->MtuDiscovery, Connection);
+    QuicDatagramOnSendStateChanged(&Connection->Datagram);
+}
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+void
+QuicPathRetrain(
+    _In_ QUIC_CONNECTION* Connection,
+    _In_ QUIC_PATH* Path
+    )
+{
+    QuicPathResetMtu(Connection, Path);
+
+    Path->SmoothedRtt = MS_TO_US(Connection->Settings.InitialRttMs);
+    Path->RttVariance = Path->SmoothedRtt / 2;
+    Path->MinRtt = UINT32_MAX;
+    Path->MaxRtt = 0;
+    Path->LatestRttSample = 0;
+    Path->OneWayDelay = 0;
+    Path->OneWayDelayLatest = 0;
+    Path->GotFirstRttSample = FALSE;
+
+    QuicCongestionControlReset(&Connection->CongestionControl, FALSE);
+}

@@ -368,6 +368,8 @@ typedef struct QUIC_STREAM {
     //
     uint64_t UnAckedOffset;
 
+    uint64_t SendProgressTimeUs;
+
     //
     // The next offset we will start sending at.
     //

@@ -514,6 +514,7 @@ ExecuteTestRequest(
     RegisterTestFunction(QuicTestMtuSettings);
     RegisterTestFunction(QuicTestMtuDiscovery);
     RegisterTestFunction(QuicTestMtuRetrainAfterLocalAddrChange);
+    RegisterTestFunction(QuicTestMtuRetrainAfterSendStall);
 #endif // QUIC_TEST_DATAPATH_HOOKS_ENABLED
     RegisterTestFunction(QuicTestValidAlpnLengths);
     RegisterTestFunction(QuicTestInvalidAlpnLengths);

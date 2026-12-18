@@ -971,6 +971,15 @@ TEST_P(WithFamilyArgs, MtuRetrainAfterLocalAddrChange) {
     }
 }
 
+TEST_P(WithFamilyArgs, MtuRetrainAfterSendStall) {
+    TestLoggerT<ParamType> Logger("QuicTestMtuRetrainAfterSendStall", GetParam());
+    if (TestingKernelMode) {
+        ASSERT_TRUE(InvokeKernelTest(FUNC(QuicTestMtuRetrainAfterSendStall), GetParam()));
+    } else {
+        QuicTestMtuRetrainAfterSendStall(GetParam());
+    }
+}
+
 TEST(Mtu, Settings) {
     TestLogger Logger("QuicTestMtuSettings");
     if (TestingKernelMode) {

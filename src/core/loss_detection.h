@@ -87,6 +87,10 @@ typedef struct QUIC_LOSS_DETECTION {
     //
     uint16_t ProbeCount;
 
+    BOOLEAN SendStallDetected;
+    BOOLEAN SendStallMtuReset;
+    uint64_t SendStallMtuResetTimeUs;
+
 } QUIC_LOSS_DETECTION;
 
 _IRQL_requires_max_(PASSIVE_LEVEL)

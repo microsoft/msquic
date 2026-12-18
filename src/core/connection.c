@@ -6598,20 +6598,7 @@ QuicConnParamSet(
 
             QuicSendSetSendFlag(&Connection->Send, QUIC_CONN_SEND_FLAG_PING);
 
-            QUIC_PATH* Path = QuicPathGetActive(&Connection->Paths);
-            Path->Mtu = Connection->Settings.MinimumMtu;
-            Path->IsMinMtuValidated = FALSE;
-            Path->SmoothedRtt = MS_TO_US(Connection->Settings.InitialRttMs);
-            Path->RttVariance = Path->SmoothedRtt / 2;
-            Path->MinRtt = UINT32_MAX;
-            Path->MaxRtt = 0;
-            Path->LatestRttSample = 0;
-            Path->OneWayDelay = 0;
-            Path->OneWayDelayLatest = 0;
-            Path->GotFirstRttSample = FALSE;
-
-            QuicCongestionControlReset(&Connection->CongestionControl, FALSE);
-            QuicMtuDiscoveryPeerValidated(&Path->MtuDiscovery, Connection);
+            QuicPathRetrain(Connection, QuicPathGetActive(&Connection->Paths));
         }
 
         Status = QUIC_STATUS_SUCCESS;
