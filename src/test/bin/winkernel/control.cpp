@@ -577,6 +577,7 @@ ExecuteTestRequest(
     RegisterTestFunction(QuicTestConnectServerRejected);
     RegisterTestFunction(QuicTestClientBlockedSourcePort);
 #if QUIC_TEST_DATAPATH_HOOKS_ENABLED
+    RegisterTestFunction(QuicTestSplitClientHelloSourceCid);
     RegisterTestFunction(QuicTestPathValidationTimeout);
     RegisterTestFunction(QuicTestPathValidationLastPathClose);
     RegisterTestFunction(QuicTestNatPortRebind_NoPadding);

@@ -960,6 +960,7 @@ QuicConnGenerateNewSourceCid(
 
     if (IsInitial) {
         SourceCid->CID.IsInitial = TRUE;
+        Connection->State.InitialSourceCidChosen = TRUE;
         CxPlatListPushEntry(&Connection->SourceCids, &SourceCid->Link);
     } else {
         CXPLAT_SLIST_ENTRY** Tail = &Connection->SourceCids.Next;

@@ -935,6 +935,19 @@ TEST_P(WithBool, RejectConnection) {
 }
 
 #ifdef QUIC_TEST_DATAPATH_HOOKS_ENABLED
+//
+// Drops a packet through the test datapath hooks, which only exist in debug
+// builds.
+//
+TEST_P(WithFamilyArgs, SplitClientHelloSourceCid) {
+    TestLoggerT<ParamType> Logger("QuicTestSplitClientHelloSourceCid", GetParam());
+    if (TestingKernelMode) {
+        ASSERT_TRUE(InvokeKernelTest(FUNC(QuicTestSplitClientHelloSourceCid), GetParam()));
+    } else {
+        QuicTestSplitClientHelloSourceCid(GetParam());
+    }
+}
+
 TEST_P(WithFamilyArgs, Ecn) {
     TestLoggerT<ParamType> Logger("Ecn", GetParam());
     if (TestingKernelMode) {

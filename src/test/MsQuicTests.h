@@ -521,6 +521,11 @@ QuicTestClientBlockedSourcePort(
     const FamilyArgs& Params
     );
 
+void
+QuicTestSplitClientHelloSourceCid(
+    const FamilyArgs& Params
+    );
+
 #ifdef QUIC_API_ENABLE_PREVIEW_FEATURES
 
 struct OddSizeVnTpParams {

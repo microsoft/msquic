@@ -1307,6 +1307,22 @@ QuicSendFlush(
     }
 
     //
+    // A server sends with the CID the client chose until the listener accepts
+    // the connection, which is where it takes one of its own. Accepting needs
+    // the complete ClientHello, so a ClientHello that spans datagrams leaves a
+    // window: the ack timer fires while the rest is still on the way, and the
+    // client takes the source CID of that ACK as ours for the connection. RFC
+    // 9000 section 7.2 then has it discard the ServerHello, which carries the
+    // CID acceptance generated. Take ours here instead, before anything goes
+    // out, and leave the accept path with nothing to change.
+    //
+    if (QuicConnIsServer(Connection) &&
+        !Connection->State.ListenerAccepted &&
+        !Connection->State.InitialSourceCidChosen) {
+        QuicConnGenerateNewSourceCid(Connection, TRUE);
+    }
+
+    //
     // Connection CID changes on idle state after an amount of time
     //
     if (Connection->Settings.DestCidUpdateIdleTimeoutMs != 0 &&
