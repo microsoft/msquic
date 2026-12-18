@@ -2282,7 +2282,8 @@ TEST_P(WithSendArgs, SendQtip) {
             false,  // ServerStatelessRetry
             false,  // ClientRebind
             false,  // ClientZeroRtt
-            false,  // ServerRejectZeroRtt
+            QUIC_SERVER_NO_RESUME,
+            false,  // UseBadTicketKey
             GetParam().UseSendBuffer,
             GetParam().UnidirectionalStreams,
             GetParam().ServerInitiatedStreams,
@@ -2427,11 +2428,11 @@ INSTANTIATE_TEST_SUITE_P(
     WithSend0RttArgs1,
     testing::ValuesIn(WithSend0RttArgs1::Generate()));
 
-struct WithSend0RttArgs2 :
-    public testing::TestWithParam<Send0RttArgs2> {
+struct WithReject0RttArgs :
+    public testing::TestWithParam<Reject0RttArgs> {
 
-    static ::std::vector<Send0RttArgs2> Generate() {
-        ::std::vector<Send0RttArgs2> list;
+    static ::std::vector<Reject0RttArgs> Generate() {
+        ::std::vector<Reject0RttArgs> list;
         for (int Family : { 4, 6 })
         for (uint64_t Length : { 0, 1000, 10000, 20000 })
             list.push_back({ Family, Length });
@@ -2439,13 +2440,13 @@ struct WithSend0RttArgs2 :
     }
 };
 
-std::ostream& operator << (std::ostream& o, const Send0RttArgs2& args) {
+std::ostream& operator << (std::ostream& o, const Reject0RttArgs& args) {
     return o <<
         (args.Family == 4 ? "v4" : "v6") << "/" <<
         args.Length;
 }
 
-TEST_P(WithSend0RttArgs2, Reject0Rtt) {
+TEST_P(WithReject0RttArgs, Reject0Rtt) {
 #if defined(QUIC_API_ENABLE_PREVIEW_FEATURES)
     if (UseQTIP) {
         //
@@ -2463,10 +2464,38 @@ TEST_P(WithSend0RttArgs2, Reject0Rtt) {
     }
 }
 
+TEST_P(WithReject0RttArgs, ResumeOnlyReject0Rtt) {
+#if defined(QUIC_API_ENABLE_PREVIEW_FEATURES)
+    if (UseQTIP) {
+        return;
+    }
+#endif
+    TestLoggerT<ParamType> Logger("ResumeOnlyReject0Rtt", GetParam());
+    if (TestingKernelMode) {
+        ASSERT_TRUE(InvokeKernelTest(FUNC(QuicTestConnectAndPing_ResumeOnlyReject0Rtt), GetParam()));
+    } else {
+        QuicTestConnectAndPing_ResumeOnlyReject0Rtt(GetParam());
+    }
+}
+
+TEST_P(WithReject0RttArgs, NoResumeReject0Rtt) {
+#if defined(QUIC_API_ENABLE_PREVIEW_FEATURES)
+    if (UseQTIP) {
+        return;
+    }
+#endif
+    TestLoggerT<ParamType> Logger("NoResumeReject0Rtt", GetParam());
+    if (TestingKernelMode) {
+        ASSERT_TRUE(InvokeKernelTest(FUNC(QuicTestConnectAndPing_NoResumeReject0Rtt), GetParam()));
+    } else {
+        QuicTestConnectAndPing_NoResumeReject0Rtt(GetParam());
+    }
+}
+
 INSTANTIATE_TEST_SUITE_P(
     AppData,
-    WithSend0RttArgs2,
-    testing::ValuesIn(WithSend0RttArgs2::Generate()));
+    WithReject0RttArgs,
+    testing::ValuesIn(WithReject0RttArgs::Generate()));
 
 #endif // QUIC_DISABLE_0RTT_TESTS
 

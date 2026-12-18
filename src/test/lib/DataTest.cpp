@@ -48,10 +48,14 @@ struct PingStats
     const bool FifoScheduling;
     const bool UnidirectionalStreams;
     const bool ServerInitiatedStreams;
-    const bool ZeroRtt;
+    const bool ValidateEarlyData;
+    const bool ExpectedEarlyData;
+    const bool ExpectedConnectionResumed;
     const bool AllowDataIncomplete;
     const bool ServerKeyUpdate;
     const QUIC_STATUS ExpectedCloseStatus;
+    const QUIC_SERVER_RESUMPTION_LEVEL ServerResumptionLevel;
+    const bool OverrideServerResumptionLevel;
 
     volatile long ConnectionsComplete;
     volatile long SecretsIndex;
@@ -69,10 +73,14 @@ struct PingStats
         bool _FifoScheduling,
         bool _UnidirectionalStreams,
         bool _ServerInitiatedStreams,
-        bool _ZeroRtt,
+        bool _ValidateEarlyData,
+        bool _ExpectedEarlyData,
+        bool _ExpectedConnectionResumed,
         bool _AllowDataIncomplete = false,
         QUIC_STATUS _ExpectedCloseStatus = QUIC_STATUS_SUCCESS,
-        bool _ServerKeyUpdate = false
+        bool _ServerKeyUpdate = false,
+        QUIC_SERVER_RESUMPTION_LEVEL _ServerResumptionLevel = QUIC_SERVER_NO_RESUME,
+        bool _OverrideServerResumptionLevel = false
         ) :
         PayloadLength(_PayloadLength),
         ConnectionCount(_ConnectionCount),
@@ -80,10 +88,14 @@ struct PingStats
         FifoScheduling(_FifoScheduling),
         UnidirectionalStreams(_UnidirectionalStreams),
         ServerInitiatedStreams(_ServerInitiatedStreams),
-        ZeroRtt(_ZeroRtt),
+        ValidateEarlyData(_ValidateEarlyData),
+        ExpectedEarlyData(_ExpectedEarlyData),
+        ExpectedConnectionResumed(_ExpectedConnectionResumed),
         AllowDataIncomplete(_AllowDataIncomplete),
         ServerKeyUpdate(_ServerKeyUpdate),
         ExpectedCloseStatus(_ExpectedCloseStatus),
+        ServerResumptionLevel(_ServerResumptionLevel),
+        OverrideServerResumptionLevel(_OverrideServerResumptionLevel),
         ConnectionsComplete(0),
         SecretsIndex(0)
     {
@@ -153,10 +165,13 @@ PingStreamShutdown(
 #if !QUIC_SEND_FAKE_LOSS
     if (!ConnState->GetPingStats()->ServerInitiatedStreams &&
         !ConnState->GetPingStats()->FifoScheduling &&
-        ConnState->GetPingStats()->ZeroRtt) {
-        if (Stream->GetBytesReceived() != 0 && // TODO - Support 0-RTT indication for Stream Open callback.
-            !Stream->GetUsedZeroRtt()) {
+        ConnState->GetPingStats()->ValidateEarlyData &&
+        Stream->GetBytesReceived() != 0 && // TODO - Support 0-RTT indication for Stream Open callback.
+        Stream->GetUsedZeroRtt() != ConnState->GetPingStats()->ExpectedEarlyData) {
+        if (ConnState->GetPingStats()->ExpectedEarlyData) {
             TEST_FAILURE("0-RTT wasn't used for stream data.");
+        } else {
+            TEST_FAILURE("0-RTT was unexpectedly used for stream data.");
         }
     }
 #endif
@@ -225,6 +240,12 @@ PingConnectionShutdown(
     auto ConnState = (PingConnState*)Connection->Context;
     auto ExpectedSuccess =
         ConnState->GetPingStats()->ExpectedCloseStatus == QUIC_STATUS_SUCCESS;
+    if (ConnState->GetPingStats()->ValidateEarlyData &&
+        !Connection->GetIsServer()) {
+        TEST_EQUAL(
+            ConnState->GetPingStats()->ExpectedConnectionResumed,
+            Connection->GetResumed());
+    }
     delete ConnState;
 
     if (ExpectedSuccess) {
@@ -275,7 +296,15 @@ ListenerAcceptPingConnection(
     auto Stats = (PingStats*)Listener->Context;
     Connection->Context = new(std::nothrow) PingConnState(Stats, Connection);
     Connection->SetShutdownCompleteCallback(PingConnectionShutdown);
-    Connection->SetExpectedResumed(Stats->ZeroRtt);
+    Connection->SetExpectedResumed(Stats->ExpectedConnectionResumed);
+    if (Stats->OverrideServerResumptionLevel) {
+        MsQuicSettings Settings;
+        Settings.SetServerResumptionLevel(Stats->ServerResumptionLevel);
+        if (QUIC_FAILED(Connection->SetSettings(Settings))) {
+            TEST_FAILURE("Failed to override the server resumption level.");
+            return false;
+        }
+    }
     if (Stats->ExpectedCloseStatus != QUIC_STATUS_SUCCESS) {
         Connection->SetExpectedTransportCloseStatus(Stats->ExpectedCloseStatus);
         if (Stats->ExpectedCloseStatus == QUIC_STATUS_CONNECTION_TIMEOUT) {
@@ -364,7 +393,7 @@ NewPingConnection(
 
     Connection->Context = new(std::nothrow) PingConnState(ClientStats, Connection);
     Connection->SetShutdownCompleteCallback(PingConnectionShutdown);
-    Connection->SetExpectedResumed(ClientStats->ZeroRtt);
+    Connection->SetExpectedResumed(ClientStats->ExpectedConnectionResumed);
     if (ClientStats->ResumptionTicket) {
         Connection->SetResumptionTicket(ClientStats->ResumptionTicket);
     }
@@ -386,6 +415,34 @@ NewPingConnection(
     return Connection;
 }
 
+static
+void
+QuicTestPrimeZeroRttResumption(
+    QUIC_ADDRESS_FAMILY QuicAddrFamily,
+    MsQuicRegistration& Registration,
+    MsQuicAlpn& Alpn,
+    MsQuicSettings ServerSettings,
+    const QUIC_TICKET_KEY_CONFIG* TicketKey,
+    MsQuicConfiguration& ClientConfiguration,
+    QUIC_BUFFER** ResumptionTicket
+    )
+{
+    ServerSettings.SetServerResumptionLevel(QUIC_SERVER_RESUME_AND_ZERORTT);
+    MsQuicConfiguration ServerConfiguration(
+        Registration,
+        Alpn,
+        ServerSettings,
+        ServerSelfSignedCredConfig);
+    TEST_TRUE(ServerConfiguration.IsValid());
+    TEST_QUIC_SUCCEEDED(ServerConfiguration.SetTicketKey(TicketKey));
+    QuicTestPrimeResumption(
+        QuicAddrFamily,
+        Registration,
+        ServerConfiguration,
+        ClientConfiguration,
+        ResumptionTicket);
+}
+
 void
 QuicTestConnectAndPing_Send0Rtt(
     const Send0RttArgs1& Params
@@ -401,7 +458,8 @@ QuicTestConnectAndPing_Send0Rtt(
         false,  // ServerStatelessRetry
         false,  // ClientRebind
         true,   // ClientZeroRtt
-        false,  // ServerRejectZeroRtt
+        QUIC_SERVER_RESUME_AND_ZERORTT,
+        false,  // UseBadTicketKey
         Params.UseSendBuffer,
         Params.UnidirectionalStreams,
         false,  // ServerInitiatedStreams
@@ -409,9 +467,12 @@ QuicTestConnectAndPing_Send0Rtt(
         false); // SendUdpToQtipListener
 }
 
+static
 void
-QuicTestConnectAndPing_Reject0Rtt(
-    const Send0RttArgs2& Params
+QuicTestConnectAndPing_Reject0RttScenario(
+    const Reject0RttArgs& Params,
+    QUIC_SERVER_RESUMPTION_LEVEL ServerResumptionLevel,
+    bool UseBadTicketKey
     )
 {
     QuicTestConnectAndPing(
@@ -424,12 +485,46 @@ QuicTestConnectAndPing_Reject0Rtt(
         false,  // ServerStatelessRetry
         false,  // ClientRebind
         true,   // ClientZeroRtt
-        true,   // ServerRejectZeroRtt
+        ServerResumptionLevel,
+        UseBadTicketKey,
         false,  // UseSendBuffer
         false,  // UnidirectionalStreams
         false,  // ServerInitiatedStreams
         false,  // FifoScheduling
         false); // SendUdpToQtipListener
+}
+
+void
+QuicTestConnectAndPing_Reject0Rtt(
+    const Reject0RttArgs& Params
+    )
+{
+    QuicTestConnectAndPing_Reject0RttScenario(
+        Params,
+        QUIC_SERVER_RESUME_AND_ZERORTT,
+        true);
+}
+
+void
+QuicTestConnectAndPing_ResumeOnlyReject0Rtt(
+    const Reject0RttArgs& Params
+    )
+{
+    QuicTestConnectAndPing_Reject0RttScenario(
+        Params,
+        QUIC_SERVER_RESUME_ONLY,
+        false);
+}
+
+void
+QuicTestConnectAndPing_NoResumeReject0Rtt(
+    const Reject0RttArgs& Params
+    )
+{
+    QuicTestConnectAndPing_Reject0RttScenario(
+        Params,
+        QUIC_SERVER_NO_RESUME,
+        false);
 }
 
 void
@@ -447,7 +542,8 @@ QuicTestConnectAndPing_Send(
         false,  // ServerStatelessRetry
         false,  // ClientRebind
         false,  // ClientZeroRtt
-        false,  // ServerRejectZeroRtt
+        QUIC_SERVER_NO_RESUME,
+        false,  // UseBadTicketKey
         Params.UseSendBuffer,
         Params.UnidirectionalStreams,
         Params.ServerInitiatedStreams,
@@ -470,7 +566,8 @@ QuicTestConnectAndPing_SendLarge(
         false,  // ServerStatelessRetry
         false,  // ClientRebind
         Params.UseZeroRtt,
-        false,  // ServerRejectZeroRtt
+        Params.UseZeroRtt ? QUIC_SERVER_RESUME_AND_ZERORTT : QUIC_SERVER_NO_RESUME,
+        false,  // UseBadTicketKey
         Params.UseSendBuffer,
         false,  // UnidirectionalStreams
         false,  // ServerInitiatedStreams
@@ -493,7 +590,8 @@ QuicTestConnectAndPing_SendIntermittently(
         false,  // ServerStatelessRetry
         false,  // ClientRebind
         false,  // ClientZeroRtt
-        false,  // ServerRejectZeroRtt
+        QUIC_SERVER_NO_RESUME,
+        false,  // UseBadTicketKey
         Params.UseSendBuffer,
         false,  // UnidirectionalStreams
         false,  // ServerInitiatedStreams
@@ -512,7 +610,8 @@ QuicTestConnectAndPing(
     _In_ bool ServerStatelessRetry,
     _In_ bool /* ClientRebind */, // TODO - Use this
     _In_ bool ClientZeroRtt,
-    _In_ bool ServerRejectZeroRtt,
+    _In_ QUIC_SERVER_RESUMPTION_LEVEL ServerResumptionLevel,
+    _In_ bool UseBadTicketKey,
     _In_ bool UseSendBuffer,
     _In_ bool UnidirectionalStreams,
     _In_ bool ServerInitiatedStreams,
@@ -523,9 +622,45 @@ QuicTestConnectAndPing(
     const uint32_t TimeoutMs = EstimateTimeoutMs(Length) * StreamBurstCount;
     const uint16_t TotalStreamCount = (uint16_t)(StreamCount * StreamBurstCount);
     QUIC_ADDRESS_FAMILY QuicAddrFamily = (Family == 4) ? QUIC_ADDRESS_FAMILY_INET : QUIC_ADDRESS_FAMILY_INET6;
+    const bool ExpectedConnectionResumed =
+        ClientZeroRtt &&
+        !UseBadTicketKey &&
+        ServerResumptionLevel != QUIC_SERVER_NO_RESUME;
+    const bool ExpectedEarlyData =
+        ExpectedConnectionResumed &&
+        ServerResumptionLevel == QUIC_SERVER_RESUME_AND_ZERORTT;
+    const bool OverrideServerResumptionLevel =
+        ServerResumptionLevel == QUIC_SERVER_NO_RESUME;
+    const QUIC_SERVER_RESUMPTION_LEVEL ConfigurationResumptionLevel =
+        OverrideServerResumptionLevel ?
+            QUIC_SERVER_RESUME_AND_ZERORTT :
+            ServerResumptionLevel;
 
-    PingStats ServerStats(Length, ConnectionCount, TotalStreamCount, FifoScheduling, UnidirectionalStreams, ServerInitiatedStreams, ClientZeroRtt && !ServerRejectZeroRtt, false, QUIC_STATUS_SUCCESS);
-    PingStats ClientStats(Length, ConnectionCount, TotalStreamCount, FifoScheduling, UnidirectionalStreams, ServerInitiatedStreams, ClientZeroRtt && !ServerRejectZeroRtt);
+    PingStats ServerStats(
+        Length,
+        ConnectionCount,
+        TotalStreamCount,
+        FifoScheduling,
+        UnidirectionalStreams,
+        ServerInitiatedStreams,
+        ClientZeroRtt,
+        ExpectedEarlyData,
+        ExpectedConnectionResumed,
+        false,
+        QUIC_STATUS_SUCCESS,
+        false,
+        ServerResumptionLevel,
+        OverrideServerResumptionLevel);
+    PingStats ClientStats(
+        Length,
+        ConnectionCount,
+        TotalStreamCount,
+        FifoScheduling,
+        UnidirectionalStreams,
+        ServerInitiatedStreams,
+        ClientZeroRtt,
+        ExpectedEarlyData,
+        ExpectedConnectionResumed);
 
 #if !defined(QUIC_API_ENABLE_PREVIEW_FEATURES)
     if (SendUdpToQtipListener) {
@@ -540,13 +675,7 @@ QuicTestConnectAndPing(
     MsQuicRegistration Registration(NULL, QUIC_EXECUTION_PROFILE_TYPE_MAX_THROUGHPUT, true);
     TEST_TRUE(Registration.IsValid());
 
-    if (ServerRejectZeroRtt) {
-        //
-        // TODO: Validate new connections don't do 0-RTT
-        //
-    }
-
-    if (ClientZeroRtt && !ServerRejectZeroRtt) {
+    if (ExpectedEarlyData) {
         ClientSecrets.reset(
                 new(std::nothrow) QUIC_TLS_SECRETS[ConnectionCount]);
         ServerSecrets.reset(
@@ -558,16 +687,20 @@ QuicTestConnectAndPing(
     }
 
     MsQuicAlpn Alpn("MsQuicTest");
-    MsQuicSettings Settings;
+    MsQuicSettings ServerSettings;
     if (ClientZeroRtt) {
-        Settings.SetServerResumptionLevel(QUIC_SERVER_RESUME_AND_ZERORTT);
+        ServerSettings.SetServerResumptionLevel(ConfigurationResumptionLevel);
     }
     if (!ServerInitiatedStreams) {
-        Settings.SetPeerBidiStreamCount(TotalStreamCount);
-        Settings.SetPeerUnidiStreamCount(TotalStreamCount);
+        ServerSettings.SetPeerBidiStreamCount(TotalStreamCount);
+        ServerSettings.SetPeerUnidiStreamCount(TotalStreamCount);
     }
-    Settings.SetSendBufferingEnabled(UseSendBuffer);
-    MsQuicConfiguration ServerConfiguration(Registration, Alpn, Settings, ServerSelfSignedCredConfig);
+    ServerSettings.SetSendBufferingEnabled(UseSendBuffer);
+    MsQuicConfiguration ServerConfiguration(
+        Registration,
+        Alpn,
+        ServerSettings,
+        ServerSelfSignedCredConfig);
     TEST_TRUE(ServerConfiguration.IsValid());
 
     QUIC_TICKET_KEY_CONFIG GoodKey;
@@ -579,7 +712,7 @@ QuicTestConnectAndPing(
     BadKey.MaterialLength = 64;
     BadKey.Material[0] = 0xFF;
 
-    if (ServerRejectZeroRtt) {
+    if (ClientZeroRtt) {
         TEST_QUIC_SUCCEEDED(ServerConfiguration.SetTicketKey(&GoodKey));
     }
 
@@ -587,10 +720,12 @@ QuicTestConnectAndPing(
     MsQuicConfiguration ClientConfiguration(Registration, Alpn, ClientCredConfig);
     TEST_TRUE(ClientConfiguration.IsValid());
     if (ClientZeroRtt) {
-        QuicTestPrimeResumption(
+        QuicTestPrimeZeroRttResumption(
             QuicAddrFamily,
             Registration,
-            ServerConfiguration,
+            Alpn,
+            ServerSettings,
+            &GoodKey,
             ClientConfiguration,
             &ClientStats.ResumptionTicket);
         if (!ClientStats.ResumptionTicket) {
@@ -601,7 +736,7 @@ QuicTestConnectAndPing(
     StatelessRetryHelper RetryHelper(ServerStatelessRetry);
 
     {
-        if (ServerRejectZeroRtt) {
+        if (UseBadTicketKey) {
             TEST_QUIC_SUCCEEDED(ServerConfiguration.SetTicketKey(&BadKey));
         }
         TestListener Listener(
@@ -758,8 +893,8 @@ QuicTestServerDisconnect(
     void
     )
 {
-    PingStats ServerStats(UINT64_MAX - 1, 1, 1, TRUE, TRUE, TRUE, FALSE, TRUE, QUIC_STATUS_CONNECTION_TIMEOUT);
-    PingStats ClientStats(UINT64_MAX - 1, 1, 1, TRUE, TRUE, TRUE, FALSE, TRUE);
+    PingStats ServerStats(UINT64_MAX - 1, 1, 1, TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, TRUE, QUIC_STATUS_CONNECTION_TIMEOUT);
+    PingStats ClientStats(UINT64_MAX - 1, 1, 1, TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, TRUE);
 
     MsQuicRegistration Registration;
     TEST_TRUE(Registration.IsValid());
@@ -875,7 +1010,7 @@ QuicTestClientDisconnect(
     // back to the client as it continues to receive the client's UDP packets.
     //
 
-    PingStats ClientStats(UINT64_MAX - 1, 1, 1, TRUE, TRUE, FALSE, FALSE, TRUE,
+    PingStats ClientStats(UINT64_MAX - 1, 1, 1, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE, TRUE,
         StopListenerFirst ? QUIC_STATUS_CONNECTION_TIMEOUT : QUIC_STATUS_ABORTED);
 
     CxPlatEvent EventClientDeleted(true);
@@ -974,7 +1109,7 @@ QuicTestStatelessResetKey(
     // in a timeout on the client instead of an abort.
     //
 
-    PingStats ClientStats(UINT64_MAX - 1, 1, 1, TRUE, TRUE, FALSE, FALSE, TRUE, QUIC_STATUS_CONNECTION_TIMEOUT);
+    PingStats ClientStats(UINT64_MAX - 1, 1, 1, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE, TRUE, QUIC_STATUS_CONNECTION_TIMEOUT);
 
     CxPlatEvent EventClientDeleted(true);
 

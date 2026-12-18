@@ -146,6 +146,11 @@ typedef struct CXPLAT_TLS_CONFIG {
     BOOLEAN IsServer;
 
     //
+    // Indicates whether a server may accept early data.
+    //
+    BOOLEAN EarlyDataEnabled;
+
+    //
     // Connection context for completion callbacks.
     //
     QUIC_CONNECTION* Connection;
