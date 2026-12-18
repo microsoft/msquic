@@ -904,12 +904,12 @@ CxPlatSocketContextInitialize(
                 SocketContext->SocketFd,
                 100);
         if (Result == SOCKET_ERROR) {
-            int error = errno;
+            Status = errno;
             QuicTraceEvent(
                 DatapathErrorStatus,
                 "[data][%p] ERROR, %u, %s.",
                 Binding,
-                error,
+                Status,
                 "listen");
             goto Exit;
         }
@@ -1307,6 +1307,7 @@ CxPlatSocketCreateTcpInternal(
                 (struct sockaddr*)&Binding->LocalAddress,
                 &AssignedLocalAddressLength);
         if (Result == SOCKET_ERROR) {
+            Status = errno;
             QuicTraceEvent(
                 DatapathErrorStatus,
                 "[data][%p] ERROR, %u, %s.",
