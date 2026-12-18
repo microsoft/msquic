@@ -962,6 +962,15 @@ TEST_P(WithFamilyArgs, PathRetrainAfterLocalAddrChange) {
     }
 }
 
+TEST_P(WithFamilyArgs, RebindWithPacketsInFlight) {
+    TestLoggerT<ParamType> Logger("QuicTestRebindWithPacketsInFlight", GetParam());
+    if (TestingKernelMode) {
+        ASSERT_TRUE(InvokeKernelTest(FUNC(QuicTestRebindWithPacketsInFlight), GetParam()));
+    } else {
+        QuicTestRebindWithPacketsInFlight(GetParam());
+    }
+}
+
 TEST_P(WithFamilyArgs, MtuRetrainAfterLocalAddrChange) {
     TestLoggerT<ParamType> Logger("QuicTestMtuRetrainAfterLocalAddrChange", GetParam());
     if (TestingKernelMode) {

@@ -511,6 +511,7 @@ ExecuteTestRequest(
     RegisterTestFunction(QuicTestEcn);
     RegisterTestFunction(QuicTestLocalPathChanges);
     RegisterTestFunction(QuicTestPathRetrainAfterLocalAddrChange);
+    RegisterTestFunction(QuicTestRebindWithPacketsInFlight);
     RegisterTestFunction(QuicTestMtuSettings);
     RegisterTestFunction(QuicTestMtuDiscovery);
     RegisterTestFunction(QuicTestMtuRetrainAfterLocalAddrChange);

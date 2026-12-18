@@ -458,6 +458,12 @@ QuicConnGetPathForPacket(
         return &PathSet->Paths[i];
     }
 
+    if (QuicConnIsClient(Connection) &&
+        QuicAddrGetPort(&Packet->Route->LocalAddress) !=
+            QuicAddrGetPort(&QuicPathGetActive(PathSet)->Route.LocalAddress)) {
+        return NULL;
+    }
+
     if (PathSet->Count == QUIC_MAX_PATH_COUNT) {
         //
         // See if any old paths share the same remote address, and is just a rebind.

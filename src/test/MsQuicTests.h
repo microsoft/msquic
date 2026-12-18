@@ -183,6 +183,11 @@ QuicTestPathRetrainAfterLocalAddrChange(
     const FamilyArgs& Params
     );
 
+void
+QuicTestRebindWithPacketsInFlight(
+    const FamilyArgs& Params
+    );
+
 //
 // Handshake Tests
 //
