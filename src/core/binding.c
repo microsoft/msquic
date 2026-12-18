@@ -438,7 +438,8 @@ QUIC_LISTENER*
 QuicBindingGetListener(
     _In_ QUIC_BINDING* Binding,
     _In_ QUIC_CONNECTION* Connection,
-    _Inout_ QUIC_NEW_CONNECTION_INFO* Info
+    _Inout_ QUIC_NEW_CONNECTION_INFO* Info,
+    _In_ BOOLEAN EchOffered
     )
 {
     QUIC_LISTENER* Listener = NULL;
@@ -448,6 +449,8 @@ QuicBindingGetListener(
 
     BOOLEAN FailedAlpnMatch = FALSE;
     BOOLEAN FailedAddrMatch = TRUE;
+    QUIC_LISTENER* AddressListener = NULL;
+    BOOLEAN MultipleAddressListeners = FALSE;
 
     CxPlatDispatchRwLockAcquireShared(&Binding->RwLock, PrevIrql);
 
@@ -471,7 +474,13 @@ QuicBindingGetListener(
         }
         FailedAddrMatch = FALSE;
 
-        if (QuicListenerMatchesAlpn(ExistingListener, Info)) {
+        if (EchOffered && ExistingListener->EchEnabled) {
+            if (AddressListener != NULL) {
+                MultipleAddressListeners = TRUE;
+            }
+            AddressListener = ExistingListener;
+        }
+        if (Info->ClientAlpnListLength != 0 && QuicListenerMatchesAlpn(ExistingListener, Info)) {
             if (CxPlatRefIncrementNonZero(&ExistingListener->StartRefCount, 1)) {
                 Listener = ExistingListener;
             }
@@ -479,6 +488,14 @@ QuicBindingGetListener(
         } else {
             FailedAlpnMatch = TRUE;
         }
+    }
+
+    // The outer ALPN can differ from or omit the private ALPN (RFC 9849).
+    // Only an unambiguous destination may provide credentials without a cover match.
+    if (AddressListener != NULL && !MultipleAddressListeners &&
+        CxPlatRefIncrementNonZero(&AddressListener->StartRefCount, 1)) {
+        Listener = AddressListener;
+        FailedAlpnMatch = FailedAddrMatch = FALSE;
     }
 
 Done:
@@ -518,16 +535,11 @@ QuicBindingUnregisterListener(
 _IRQL_requires_max_(PASSIVE_LEVEL)
 void
 QuicBindingAcceptConnection(
-    _In_ QUIC_BINDING* Binding,
+    _In_opt_ QUIC_LISTENER* Listener,
     _In_ QUIC_CONNECTION* Connection,
     _In_ QUIC_NEW_CONNECTION_INFO* Info
     )
 {
-    //
-    // Find a listener that matches the incoming connection request, by IP, port
-    // and ALPN.
-    //
-    QUIC_LISTENER* Listener = QuicBindingGetListener(Binding, Connection, Info);
     if (Listener == NULL) {
         QuicTraceEvent(
             ConnError,
@@ -541,22 +553,24 @@ QuicBindingAcceptConnection(
     }
 
     //
-    // Info->ClientAlpnList points into the crypto recv buffer, which can be
-    // freed before ALPN renegotiation, so own a copy here. Check if 
-    // the full list fits and use the preallocated buffer, allocate on the  heap otherwise. 
+    // Normally the client list is used when the application supplies its configuration.
+    // With ECH, keep the listener's allowed protocols for negotiation inside TLS.
     //
-    
+    const uint8_t* AlpnList = Connection->Crypto.TlsState.PeerTPDeferred ?
+        Listener->AlpnList : Info->ClientAlpnList;
+    uint16_t AlpnListLength = Connection->Crypto.TlsState.PeerTPDeferred ?
+        Listener->AlpnListLength : Info->ClientAlpnListLength;
     uint8_t* ClientAlpnList;
-    if (Info->ClientAlpnListLength < TLS_SMALL_ALPN_BUFFER_SIZE) {
+    if (AlpnListLength <= TLS_SMALL_ALPN_BUFFER_SIZE) {
         ClientAlpnList = Connection->Crypto.TlsState.SmallAlpnBuffer;
     } else {
-        ClientAlpnList = CXPLAT_ALLOC_NONPAGED(Info->ClientAlpnListLength, QUIC_POOL_ALPN);
+        ClientAlpnList = CXPLAT_ALLOC_NONPAGED(AlpnListLength, QUIC_POOL_ALPN);
         if (ClientAlpnList == NULL) {
             QuicTraceEvent(
                 AllocFailure,
                 "Allocation of '%s' failed. (%llu bytes)",
                 "ClientAlpnList",
-                Info->ClientAlpnListLength);
+                AlpnListLength);
             QuicConnTransportError(
                 Connection,
                 QUIC_ERROR_INTERNAL_ERROR);
@@ -564,9 +578,9 @@ QuicBindingAcceptConnection(
         }
     }
 
-    CxPlatCopyMemory(ClientAlpnList, Info->ClientAlpnList, Info->ClientAlpnListLength);
+    CxPlatCopyMemory(ClientAlpnList, AlpnList, AlpnListLength);
     Connection->Crypto.TlsState.ClientAlpnList = ClientAlpnList;
-    Connection->Crypto.TlsState.ClientAlpnListLength = Info->ClientAlpnListLength;
+    Connection->Crypto.TlsState.ClientAlpnListLength = AlpnListLength;
 
     //
     // Allow for the listener to decide if it wishes to accept the incoming

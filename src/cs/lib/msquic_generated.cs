@@ -3678,6 +3678,9 @@ namespace Microsoft.Quic
         [NativeTypeName("#define QUIC_PARAM_GLOBAL_STATELESS_RETRY_CONFIG 0x0100000D")]
         internal const uint QUIC_PARAM_GLOBAL_STATELESS_RETRY_CONFIG = 0x0100000D;
 
+        [NativeTypeName("#define QUIC_PARAM_GLOBAL_TLS_ECH_CAPABLE 0x0100000F")]
+        internal const uint QUIC_PARAM_GLOBAL_TLS_ECH_CAPABLE = 0x0100000F;
+
         [NativeTypeName("#define QUIC_PARAM_CONFIGURATION_SETTINGS 0x03000000")]
         internal const uint QUIC_PARAM_CONFIGURATION_SETTINGS = 0x03000000;
 
@@ -3690,6 +3693,15 @@ namespace Microsoft.Quic
         [NativeTypeName("#define QUIC_PARAM_CONFIGURATION_SCHANNEL_CREDENTIAL_ATTRIBUTE_W 0x03000003")]
         internal const uint QUIC_PARAM_CONFIGURATION_SCHANNEL_CREDENTIAL_ATTRIBUTE_W = 0x03000003;
 
+        [NativeTypeName("#define QUIC_PARAM_CONFIGURATION_ECH_CONFIG_LIST 0x03000004")]
+        internal const uint QUIC_PARAM_CONFIGURATION_ECH_CONFIG_LIST = 0x03000004;
+
+        [NativeTypeName("#define QUIC_PARAM_CONFIGURATION_ECH_KEYS 0x03000005")]
+        internal const uint QUIC_PARAM_CONFIGURATION_ECH_KEYS = 0x03000005;
+
+        [NativeTypeName("#define QUIC_PARAM_CONFIGURATION_ECH_OUTER_ALPN 0x03000006")]
+        internal const uint QUIC_PARAM_CONFIGURATION_ECH_OUTER_ALPN = 0x03000006;
+
         [NativeTypeName("#define QUIC_PARAM_LISTENER_LOCAL_ADDRESS 0x04000000")]
         internal const uint QUIC_PARAM_LISTENER_LOCAL_ADDRESS = 0x04000000;
 
@@ -3701,6 +3713,9 @@ namespace Microsoft.Quic
 
         [NativeTypeName("#define QUIC_PARAM_LISTENER_PARTITION_INDEX 0x04000005")]
         internal const uint QUIC_PARAM_LISTENER_PARTITION_INDEX = 0x04000005;
+
+        [NativeTypeName("#define QUIC_PARAM_LISTENER_ECH_ENABLED 0x04000006")]
+        internal const uint QUIC_PARAM_LISTENER_ECH_ENABLED = 0x04000006;
 
         [NativeTypeName("#define QUIC_PARAM_DOS_MODE_EVENTS 0x04000004")]
         internal const uint QUIC_PARAM_DOS_MODE_EVENTS = 0x04000004;
@@ -3794,6 +3809,9 @@ namespace Microsoft.Quic
 
         [NativeTypeName("#define QUIC_PARAM_TLS_NEGOTIATED_ALPN 0x06000001")]
         internal const uint QUIC_PARAM_TLS_NEGOTIATED_ALPN = 0x06000001;
+
+        [NativeTypeName("#define QUIC_PARAM_TLS_ECH_INNER_SERVER_NAME 0x06000002")]
+        internal const uint QUIC_PARAM_TLS_ECH_INNER_SERVER_NAME = 0x06000002;
 
         [NativeTypeName("#define QUIC_PARAM_TLS_SCHANNEL_CONTEXT_ATTRIBUTE_W 0x07000000")]
         internal const uint QUIC_PARAM_TLS_SCHANNEL_CONTEXT_ATTRIBUTE_W = 0x07000000;

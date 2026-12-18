@@ -960,6 +960,13 @@ CxPlatTlsGetProvider(
     return QUIC_TLS_PROVIDER_SCHANNEL;
 }
 
+_IRQL_requires_max_(DISPATCH_LEVEL)
+BOOLEAN
+CxPlatTlsSupportsEch(void)
+{
+    return FALSE;
+}
+
 _IRQL_requires_max_(PASSIVE_LEVEL)
 QUIC_STATUS
 CxPlatTlsSecConfigCreate(
