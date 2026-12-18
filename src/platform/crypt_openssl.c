@@ -194,7 +194,7 @@ CxPlatCryptSupports(
     case CXPLAT_AEAD_AES_256_GCM:
         return CXPLAT_AES_256_GCM_ALG_HANDLE != NULL;
     case CXPLAT_AEAD_CHACHA20_POLY1305:
-        return CXPLAT_CHACHA20_ALG_HANDLE != NULL;
+        return CXPLAT_CHACHA20_ALG_HANDLE != NULL && CXPLAT_CHACHA20_POLY1305_ALG_HANDLE != NULL;
     default:
         return FALSE;
     }
