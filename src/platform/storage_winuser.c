@@ -433,13 +433,13 @@ CxPlatStorageClear(
         //
         // Delete this value
         //
-        Status = RegDeleteValueA(Storage->RegKey, ValueName);
+        Status = HRESULT_FROM_WIN32(RegDeleteValueA(Storage->RegKey, ValueName));
         if (QUIC_FAILED(Status)) {
             QuicTraceEvent(
                 LibraryErrorStatus,
                 "[ lib] ERROR, %u, %s.",
                 Status,
-                "ZwDeleteValueKey failed");
+                "RegDeleteValueA failed");
             goto Exit;
         }
     }
