@@ -1313,10 +1313,12 @@ QUIC_CID_HASH_ENTRY*
 QuicConnGetSourceCidFromSeq(
     _In_ QUIC_CONNECTION* Connection,
     _In_ QUIC_VAR_INT SequenceNumber,
-    _In_ BOOLEAN RemoveFromList,
-    _Out_ BOOLEAN* IsLastCid
+    _Out_opt_ CXPLAT_SLIST_ENTRY*** EntryOut
     )
 {
+    if (EntryOut != NULL) {
+        *EntryOut = NULL;
+    }
     for (CXPLAT_SLIST_ENTRY** Entry = &Connection->SourceCids.Next;
             *Entry != NULL;
             Entry = &(*Entry)->Next) {
@@ -1326,23 +1328,39 @@ QuicConnGetSourceCidFromSeq(
                 QUIC_CID_HASH_ENTRY,
                 Link);
         if (SourceCid->CID.SequenceNumber == SequenceNumber) {
-            if (RemoveFromList) {
-                QuicBindingRemoveSourceConnectionID(
-                    QuicPathGetActive(&Connection->Paths)->Binding,
-                    SourceCid,
-                    Entry);
-                QuicTraceEvent(
-                    ConnSourceCidRemoved,
-                    "[conn][%p] (SeqNum=%llu) Removed Source CID: %!CID!",
-                    Connection,
-                    SourceCid->CID.SequenceNumber,
-                    CASTED_CLOG_BYTEARRAY(SourceCid->CID.Length, SourceCid->CID.Data));
+            if (EntryOut != NULL) {
+                *EntryOut = Entry;
             }
-            *IsLastCid = Connection->SourceCids.Next == NULL;
             return SourceCid;
         }
     }
     return NULL;
+}
+
+//
+// Removes a source CID from the connection and binding lookup.
+//
+_IRQL_requires_max_(DISPATCH_LEVEL)
+QUIC_INLINE
+BOOLEAN
+QuicConnRemoveSourceCid(
+    _In_ QUIC_CONNECTION* Connection,
+    _In_ QUIC_CID_HASH_ENTRY* SourceCid,
+    _In_ CXPLAT_SLIST_ENTRY** Entry
+    )
+{
+    CXPLAT_DBG_ASSERT(*Entry == &SourceCid->Link);
+    QuicBindingRemoveSourceConnectionID(
+        QuicPathGetActive(&Connection->Paths)->Binding,
+        SourceCid,
+        Entry);
+    QuicTraceEvent(
+        ConnSourceCidRemoved,
+        "[conn][%p] (SeqNum=%llu) Removed Source CID: %!CID!",
+        Connection,
+        SourceCid->CID.SequenceNumber,
+        CASTED_CLOG_BYTEARRAY(SourceCid->CID.Length, SourceCid->CID.Data));
+    return Connection->SourceCids.Next == NULL;
 }
 
 //
