@@ -10,9 +10,6 @@ Abstract:
 --*/
 
 #include "main.h"
-#ifdef QUIC_CLOG
-#include "RetireCidTest.cpp.clog.h"
-#endif
 
 extern "C" {
 BOOLEAN QuicConnRecvFrames(
@@ -23,6 +20,7 @@ BOOLEAN QuicConnRecvFrames(
 class RetireCidTest : public ::testing::Test {
 protected:
     QUIC_CONNECTION Connection;
+    QUIC_PARTITION Partition = {};
     QUIC_WORKER Worker = {};
     QUIC_BINDING Binding = {};
     QUIC_RX_PACKET Packet = {};
@@ -36,18 +34,27 @@ protected:
         TEST_QUIC_SUCCEEDED(QuicTimerWheelInitialize(&Worker.TimerWheel));
 
         CxPlatZeroMemory(&Connection, sizeof(Connection));
-        Connection.Partition = &MsQuicLib.Partitions[0];
+        Connection.Partition = &Partition;
         Connection.Worker = &Worker;
         Connection.State.ShareBinding = TRUE;
+        Connection.Send.FlushOperationPending = TRUE;
         QuicPathSetInitialize(&Connection.Paths, &Connection);
         QUIC_PATH* Path = QuicPathGetActive(&Connection.Paths);
         Path->Binding = &Binding;
         Path->SmoothedRtt = 1000;
         Connection.RefCount = 100;
+#if DEBUG
         CxPlatRefInitializeMultiple(Connection.RefTypeBiasedCount, QUIC_CONN_REF_COUNT);
+#endif
         CxPlatListInitializeHead(&Connection.Send.SendStreams);
+        CxPlatListInitializeHead(&Connection.Streams.ClosedStreams);
+        CxPlatListInitializeHead(&Connection.Streams.WaitingStreams);
+#if DEBUG
+        CxPlatListInitializeHead(&Connection.Streams.AllStreams);
+        CxPlatDispatchLockInitialize(&Connection.Streams.AllStreamsLock);
+#endif
 
-        for (QUIC_CONN_TIMER_TYPE Type = 0; Type < QUIC_CONN_TIMER_COUNT; ++Type) {
+        for (uint32_t Type = 0; Type < QUIC_CONN_TIMER_COUNT; ++Type) {
             Connection.ExpirationTimes[Type] = UINT64_MAX;
         }
         Connection.EarliestExpirationTime = UINT64_MAX;
@@ -65,7 +72,11 @@ protected:
 
     void TearDown() override
     {
+        QuicTimerWheelRemoveConnection(&Worker.TimerWheel, &Connection);
         QuicLookupRemoveLocalCids(&Binding.Lookup, &Connection);
+#if DEBUG
+        CxPlatDispatchLockUninitialize(&Connection.Streams.AllStreamsLock);
+#endif
         QuicTimerWheelUninitialize(&Worker.TimerWheel);
         QuicLookupUninitialize(&Binding.Lookup);
     }

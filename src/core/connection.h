@@ -1294,18 +1294,25 @@ QUIC_INLINE
 QUIC_CID_HASH_ENTRY*
 QuicConnGetSourceCidFromSeq(
     _In_ QUIC_CONNECTION* Connection,
-    _In_ QUIC_VAR_INT SequenceNumber
+    _In_ QUIC_VAR_INT SequenceNumber,
+    _Out_opt_ CXPLAT_SLIST_ENTRY*** EntryOut
     )
 {
-    for (CXPLAT_SLIST_ENTRY* Entry = Connection->SourceCids.Next;
-            Entry != NULL;
-            Entry = Entry->Next) {
+    if (EntryOut != NULL) {
+        *EntryOut = NULL;
+    }
+    for (CXPLAT_SLIST_ENTRY** Entry = &Connection->SourceCids.Next;
+            *Entry != NULL;
+            Entry = &(*Entry)->Next) {
         QUIC_CID_HASH_ENTRY* SourceCid =
             CXPLAT_CONTAINING_RECORD(
-                Entry,
+                *Entry,
                 QUIC_CID_HASH_ENTRY,
                 Link);
         if (SourceCid->CID.SequenceNumber == SequenceNumber) {
+            if (EntryOut != NULL) {
+                *EntryOut = Entry;
+            }
             return SourceCid;
         }
     }
@@ -1320,27 +1327,22 @@ QUIC_INLINE
 BOOLEAN
 QuicConnRemoveSourceCid(
     _In_ QUIC_CONNECTION* Connection,
-    _In_ QUIC_CID_HASH_ENTRY* SourceCid
+    _In_ QUIC_CID_HASH_ENTRY* SourceCid,
+    _In_ CXPLAT_SLIST_ENTRY** Entry
     )
 {
-    for (CXPLAT_SLIST_ENTRY** Entry = &Connection->SourceCids.Next;
-            *Entry != NULL;
-            Entry = &(*Entry)->Next) {
-        if (*Entry == &SourceCid->Link) {
-            QuicBindingRemoveSourceConnectionID(
-                QuicPathGetActive(&Connection->Paths)->Binding,
-                SourceCid,
-                Entry);
-            QuicTraceEvent(
-                ConnSourceCidRemoved,
-                "[conn][%p] (SeqNum=%llu) Removed Source CID: %!CID!",
-                Connection,
-                SourceCid->CID.SequenceNumber,
-                CASTED_CLOG_BYTEARRAY(SourceCid->CID.Length, SourceCid->CID.Data));
-            return Connection->SourceCids.Next == NULL;
-        }
-    }
-    return FALSE;
+    CXPLAT_DBG_ASSERT(*Entry == &SourceCid->Link);
+    QuicBindingRemoveSourceConnectionID(
+        QuicPathGetActive(&Connection->Paths)->Binding,
+        SourceCid,
+        Entry);
+    QuicTraceEvent(
+        ConnSourceCidRemoved,
+        "[conn][%p] (SeqNum=%llu) Removed Source CID: %!CID!",
+        Connection,
+        SourceCid->CID.SequenceNumber,
+        CASTED_CLOG_BYTEARRAY(SourceCid->CID.Length, SourceCid->CID.Data));
+    return Connection->SourceCids.Next == NULL;
 }
 
 //

@@ -5152,8 +5152,9 @@ QuicConnRecvFrames(
                 return FALSE;
             }
 
+            CXPLAT_SLIST_ENTRY** SourceCidEntry = NULL;
             QUIC_CID_HASH_ENTRY* SourceCid =
-                QuicConnGetSourceCidFromSeq(Connection, Frame.Sequence);
+                QuicConnGetSourceCidFromSeq(Connection, Frame.Sequence, &SourceCidEntry);
             if (SourceCid != NULL &&
                 Packet->DestCidLen == SourceCid->CID.Length &&
                 (Packet->DestCidLen == 0 ||
@@ -5168,7 +5169,8 @@ QuicConnRecvFrames(
             }
 
             if (SourceCid != NULL) {
-                BOOLEAN IsLastCid = QuicConnRemoveSourceCid(Connection, SourceCid);
+                CXPLAT_FRE_ASSERT(SourceCidEntry != NULL);
+                BOOLEAN IsLastCid = QuicConnRemoveSourceCid(Connection, SourceCid, SourceCidEntry);
                 BOOLEAN CidAlreadyRetired = SourceCid->CID.Retired;
                 if (CidAlreadyRetired) {
                     CXPLAT_DBG_ASSERT(Connection->RetiredSourceCidCount > 0);

@@ -586,7 +586,8 @@ QuicLossDetectionOnPacketAcknowledged(
             QUIC_CID_HASH_ENTRY* SourceCid =
                 QuicConnGetSourceCidFromSeq(
                     Connection,
-                    Packet->Frames[i].NEW_CONNECTION_ID.Sequence);
+                    Packet->Frames[i].NEW_CONNECTION_ID.Sequence,
+                    NULL);
             if (SourceCid != NULL) {
                 SourceCid->CID.Acknowledged = TRUE;
             }
@@ -786,7 +787,8 @@ QuicLossDetectionRetransmitFrames(
             QUIC_CID_HASH_ENTRY* SourceCid =
                 QuicConnGetSourceCidFromSeq(
                     Connection,
-                    Packet->Frames[i].NEW_CONNECTION_ID.Sequence);
+                    Packet->Frames[i].NEW_CONNECTION_ID.Sequence,
+                    NULL);
             if (SourceCid != NULL &&
                 !SourceCid->CID.Acknowledged) {
                 SourceCid->CID.NeedsToSend = TRUE;

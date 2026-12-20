@@ -180,11 +180,11 @@ TRACEPOINT_EVENT(CLOG_CONNECTION_H, ConnOutFlowBlocked,
 // Decoder Ring for ConnSourceCidRemoved
 // [conn][%p] (SeqNum=%llu) Removed Source CID: %!CID!
 // QuicTraceEvent(
-                    ConnSourceCidRemoved,
-                    "[conn][%p] (SeqNum=%llu) Removed Source CID: %!CID!",
-                    Connection,
-                    SourceCid->CID.SequenceNumber,
-                    CASTED_CLOG_BYTEARRAY(SourceCid->CID.Length, SourceCid->CID.Data));
+        ConnSourceCidRemoved,
+        "[conn][%p] (SeqNum=%llu) Removed Source CID: %!CID!",
+        Connection,
+        SourceCid->CID.SequenceNumber,
+        CASTED_CLOG_BYTEARRAY(SourceCid->CID.Length, SourceCid->CID.Data));
 // arg2 = arg2 = Connection = arg2
 // arg3 = arg3 = SourceCid->CID.SequenceNumber = arg3
 // arg4 = arg4 = CASTED_CLOG_BYTEARRAY(SourceCid->CID.Length, SourceCid->CID.Data) = arg4
