@@ -7,21 +7,11 @@ set(SOURCES
     CryptTest.cpp
     DataPathTest.cpp
     PlatformTest.cpp
+    RawDataPathParseTest.cpp
     # StorageTest.cpp
     ToeplitzTest.cpp
     TlsTest.cpp
 )
-
-if(("${CX_PLATFORM}" STREQUAL "windows" AND
-    NOT QUIC_UWP_BUILD AND
-    NOT QUIC_GAMECORE_BUILD AND
-    NOT ${SYSTEM_PROCESSOR} STREQUAL "arm" AND
-    NOT ${SYSTEM_PROCESSOR} STREQUAL "arm64" AND
-    NOT ${SYSTEM_PROCESSOR} STREQUAL "arm64ec") OR
-   ("${CX_PLATFORM}" STREQUAL "linux" AND
-    NOT CMAKE_SYSTEM_NAME STREQUAL "FreeBSD"))
-    list(APPEND SOURCES RawDataPathParseTest.cpp)
-endif()
 
 if(QUIC_TLS_LIB STREQUAL "openssl")
     list(APPEND SOURCES TlsOpenSslTest.cpp)
