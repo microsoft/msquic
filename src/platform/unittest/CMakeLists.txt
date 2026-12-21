@@ -7,6 +7,7 @@ set(SOURCES
     CryptTest.cpp
     DataPathTest.cpp
     PlatformTest.cpp
+    RawDataPathParseTest.cpp
     # StorageTest.cpp
     ToeplitzTest.cpp
     TlsTest.cpp
@@ -18,7 +19,9 @@ endif()
 
 add_executable(msquicplatformtest ${SOURCES})
 
-target_include_directories(msquicplatformtest PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
+target_include_directories(msquicplatformtest PRIVATE
+    ${PROJECT_SOURCE_DIR}/src/core
+    ${PROJECT_SOURCE_DIR}/src/platform)
 
 set_property(TARGET msquicplatformtest PROPERTY FOLDER "${QUIC_FOLDER_PREFIX}tests")
 set_property(TARGET msquicplatformtest APPEND PROPERTY BUILD_RPATH "$ORIGIN")
