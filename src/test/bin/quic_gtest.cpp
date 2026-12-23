@@ -2877,6 +2877,24 @@ TEST(Misc, StreamReliableResetMultipleSends) {
         QuicTestStreamReliableResetMultipleSends();
     }
 }
+
+TEST(Misc, StreamReliableResetInCallback) {
+    TestLogger Logger("StreamReliableResetInCallback");
+    if (TestingKernelMode) {
+        ASSERT_TRUE(InvokeKernelTest(FUNC(QuicTestStreamReliableResetInCallback)));
+    } else {
+        QuicTestStreamReliableResetInCallback();
+    }
+}
+
+TEST(Misc, StreamReliableOffsetConnShutdown) {
+    TestLogger Logger("StreamReliableOffsetConnShutdown");
+    if (TestingKernelMode) {
+        ASSERT_TRUE(InvokeKernelTest(FUNC(QuicTestStreamReliableOffsetConnShutdown)));
+    } else {
+        QuicTestStreamReliableOffsetConnShutdown();
+    }
+}
 #endif // QUIC_PARAM_STREAM_RELIABLE_OFFSET
 
 #ifdef QUIC_API_ENABLE_PREVIEW_FEATURES

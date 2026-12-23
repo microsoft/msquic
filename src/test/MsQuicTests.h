@@ -896,6 +896,14 @@ QuicTestStreamReliableResetMultipleSends(
     );
 
 void
+QuicTestStreamReliableResetInCallback(
+    );
+
+void
+QuicTestStreamReliableOffsetConnShutdown(
+    );
+
+void
 QuicTestStreamMultiReceive(
     );
 

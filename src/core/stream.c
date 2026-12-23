@@ -377,6 +377,13 @@ Exit:
 
         if (QUIC_FAILED(Status) &&
             (Flags & QUIC_STREAM_START_FLAG_SHUTDOWN_ON_FAIL)) {
+            if (!Stream->Flags.Started) {
+                //
+                // Nothing will ever be sent, so don't wait for the reliable
+                // offset.
+                //
+                Stream->ReliableOffsetSend = 0;
+            }
             QuicStreamShutdown(
                 Stream,
                 QUIC_STREAM_SHUTDOWN_FLAG_ABORT | QUIC_STREAM_SHUTDOWN_FLAG_IMMEDIATE,
@@ -702,15 +709,28 @@ QuicStreamParamSet(
         break;
     }
 
-   case QUIC_PARAM_STREAM_RELIABLE_OFFSET:
+   case QUIC_PARAM_STREAM_RELIABLE_OFFSET: {
 
         if (BufferLength != sizeof(uint64_t) || Buffer == NULL) {
             Status = QUIC_STATUS_INVALID_PARAMETER;
             break;
         }
 
+        //
+        // Sends that haven't been flushed yet aren't included in
+        // QueuedSendOffset, but the app is allowed to cover them too.
+        //
+        uint64_t TotalSendOffset = Stream->QueuedSendOffset;
+        CxPlatDispatchLockAcquire(&Stream->ApiSendRequestLock);
+        const QUIC_SEND_REQUEST* SendRequest = Stream->ApiSendRequests;
+        while (SendRequest != NULL) {
+            TotalSendOffset += SendRequest->TotalLength;
+            SendRequest = SendRequest->Next;
+        }
+        CxPlatDispatchLockRelease(&Stream->ApiSendRequestLock);
+
         if (!Stream->Connection->State.ReliableResetStreamNegotiated ||
-            *(uint64_t*)Buffer > Stream->QueuedSendOffset) {
+            *(uint64_t*)Buffer > TotalSendOffset) {
             Status = QUIC_STATUS_INVALID_STATE;
             break;
         }
@@ -753,6 +773,7 @@ QuicStreamParamSet(
 
         Status = QUIC_STATUS_SUCCESS;
         break;
+    }
 
     default:
         Status = QUIC_STATUS_INVALID_PARAMETER;
