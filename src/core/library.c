@@ -318,6 +318,23 @@ QuicPerfCounterSnapShot(
     UNREFERENCED_PARAMETER(TimeDiffUs); // Only used in asserts below.
 
     int64_t PerfCounterSamples[QUIC_PERF_COUNTER_MAX];
+    int64_t PreviousSamples[QUIC_PERF_COUNTER_MAX];
+
+    //
+    // The shared samples can be updated by another worker's snapshot, so they
+    // are only accessed with interlocked operations. Read a private copy of
+    // the previous sample first, then publish the new one.
+    //
+    for (uint32_t i = 0; i < QUIC_PERF_COUNTER_MAX; ++i) {
+        PreviousSamples[i] =
+            InterlockedCompareExchange64(&MsQuicLib.PerfCounterSamples[i], 0, 0);
+    }
+    //
+    // Only read by the release-only checks below, which compile to nothing
+    // on some builds (CXPLAT_TEL_ASSERT is empty without DEBUG).
+    //
+    UNREFERENCED_PARAMETER(PreviousSamples);
+
     QuicLibrarySumPerfCounters(
         (uint8_t*)PerfCounterSamples,
         sizeof(PerfCounterSamples));
@@ -330,13 +347,13 @@ QuicPerfCounterSnapShot(
 // Ensure a perf counter stays below a given max Hz/frequency.
 #define QUIC_COUNTER_LIMIT_HZ(TYPE, LIMIT_PER_SECOND) \
     CXPLAT_TEL_ASSERT( \
-        ((1000 * 1000 * (PerfCounterSamples[TYPE] - MsQuicLib.PerfCounterSamples[TYPE])) / TimeDiffUs) < LIMIT_PER_SECOND)
+        ((1000 * 1000 * (PerfCounterSamples[TYPE] - PreviousSamples[TYPE])) / TimeDiffUs) < LIMIT_PER_SECOND)
 
 // Ensures a perf counter doesn't consistently (both samples) go above a give max value.
 #define QUIC_COUNTER_CAP(TYPE, MAX_LIMIT) \
     CXPLAT_TEL_ASSERT( \
         PerfCounterSamples[TYPE] < MAX_LIMIT && \
-        MsQuicLib.PerfCounterSamples[TYPE] < MAX_LIMIT)
+        PreviousSamples[TYPE] < MAX_LIMIT)
 
 #ifndef DEBUG // Only in release mode
     //
@@ -347,10 +364,9 @@ QuicPerfCounterSnapShot(
     QUIC_COUNTER_CAP(QUIC_PERF_COUNTER_CONN_QUEUE_DEPTH, 100000); // Don't maintain huge queue depths
 #endif
 
-    CxPlatCopyMemory(
-        MsQuicLib.PerfCounterSamples,
-        PerfCounterSamples,
-        sizeof(PerfCounterSamples));
+    for (uint32_t i = 0; i < QUIC_PERF_COUNTER_MAX; ++i) {
+        InterlockedExchange64(&MsQuicLib.PerfCounterSamples[i], PerfCounterSamples[i]);
+    }
 }
 
 _IRQL_requires_max_(PASSIVE_LEVEL)
