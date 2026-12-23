@@ -642,6 +642,8 @@ ExecuteTestRequest(
 #ifdef QUIC_PARAM_STREAM_RELIABLE_OFFSET
     RegisterTestFunction(QuicTestStreamReliableReset);
     RegisterTestFunction(QuicTestStreamReliableResetMultipleSends);
+    RegisterTestFunction(QuicTestStreamReliableResetInCallback);
+    RegisterTestFunction(QuicTestStreamReliableOffsetConnShutdown);
 #endif // QUIC_PARAM_STREAM_RELIABLE_OFFSET
 #ifdef QUIC_API_ENABLE_PREVIEW_FEATURES
     RegisterTestFunction(QuicTestStreamMultiReceive);

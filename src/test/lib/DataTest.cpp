@@ -4621,6 +4621,173 @@ QuicTestStreamReliableResetMultipleSends(
     // Test Error code matches what we sent.
     TEST_TRUE(Context.ShutdownErrorCode == AbortShutdownErrorCode);
 }
+
+struct StreamReliableResetInCallback : StreamReliableReset {
+
+    MsQuicStream* Stream {nullptr};
+    const QUIC_BUFFER* SendBuffer {nullptr};
+    QUIC_STREAM_SHUTDOWN_FLAGS ShutdownFlags {QUIC_STREAM_SHUTDOWN_FLAG_ABORT_SEND};
+    BOOLEAN ResetOnSendComplete {FALSE};
+    SendContext Sends[2] {};
+    CxPlatEvent CallbackComplete;
+    QUIC_STATUS StartStatus {QUIC_STATUS_ABORTED};
+    QUIC_STATUS SendStatus[2] {QUIC_STATUS_ABORTED, QUIC_STATUS_ABORTED};
+    QUIC_STATUS OffsetTooLargeStatus {QUIC_STATUS_ABORTED};
+    QUIC_STATUS OffsetStatus {QUIC_STATUS_ABORTED};
+    QUIC_STATUS ShutdownStatus {QUIC_STATUS_ABORTED};
+
+    static QUIC_STATUS ClientConnCallback(_In_ MsQuicConnection*, _In_opt_ void* Context, _Inout_ QUIC_CONNECTION_EVENT* Event) {
+        auto TestContext = (StreamReliableResetInCallback*)Context;
+        if (Event->Type == QUIC_CONNECTION_EVENT_CONNECTED) {
+            TestContext->StartStatus = TestContext->Stream->Start();
+            for (uint32_t i = 0; i < 2; ++i) {
+                TestContext->SendStatus[i] =
+                    TestContext->Stream->Send(TestContext->SendBuffer, 1, QUIC_SEND_FLAG_NONE, &TestContext->Sends[i]);
+            }
+            if (!TestContext->ResetOnSendComplete) {
+                TestContext->Reset();
+            }
+        }
+        return QUIC_STATUS_SUCCESS;
+    }
+
+    static QUIC_STATUS ClientStreamCallback(_In_ MsQuicStream* Stream, _In_opt_ void* Context, _Inout_ QUIC_STREAM_EVENT* Event) {
+        auto TestContext = (StreamReliableResetInCallback*)Context;
+        if (Event->Type == QUIC_STREAM_EVENT_SEND_COMPLETE &&
+            Event->SEND_COMPLETE.ClientContext == &TestContext->Sends[0] &&
+            TestContext->ResetOnSendComplete) {
+            TestContext->Reset();
+        }
+        return StreamReliableReset::ClientStreamCallback(Stream, Context, Event);
+    }
+
+    void Reset() {
+        const uint64_t TotalLength = 2 * (uint64_t)SendBuffer->Length;
+        OffsetTooLargeStatus = Stream->SetReliableOffset(TotalLength + 1);
+        OffsetStatus = Stream->SetReliableOffset(TotalLength);
+        ShutdownStatus = Stream->Shutdown(0, ShutdownFlags);
+        CallbackComplete.Set();
+    }
+};
+
+void
+QuicTestStreamReliableResetInCallback(
+    )
+{
+    const char* Scenarios[] = { "Queued shutdown", "Inline shutdown", "Reset from send complete" };
+    for (uint32_t Scenario = 0; Scenario < ARRAYSIZE(Scenarios); ++Scenario) {
+        TestScopeLogger logScope(Scenarios[Scenario]);
+
+        uint8_t RawBuffer[100] = {0};
+        QUIC_BUFFER SendBuffer { sizeof(RawBuffer), RawBuffer };
+
+        StreamReliableResetInCallback Context;
+        Context.SendBuffer = &SendBuffer;
+        Context.ReceivedBufferSize = 0;
+        Context.SequenceNum = 0;
+        if (Scenario == 1) {
+            Context.ShutdownFlags |= QUIC_STREAM_SHUTDOWN_FLAG_INLINE;
+        } else if (Scenario == 2) {
+            Context.ResetOnSendComplete = TRUE;
+        }
+
+        MsQuicRegistration Registration(true);
+        TEST_TRUE(Registration.IsValid());
+
+        //
+        // With send buffering, sends made in a callback are still pending when
+        // the reliable offset is set.
+        //
+        MsQuicSettings TestSettings;
+        TestSettings.SetReliableResetEnabled(true);
+        TestSettings.SetPeerUnidiStreamCount(1);
+        TestSettings.SetSendBufferingEnabled(true);
+
+        MsQuicConfiguration ServerConfiguration(Registration, "MsQuicTest", TestSettings, ServerSelfSignedCredConfig);
+        TEST_QUIC_SUCCEEDED(ServerConfiguration.GetInitStatus());
+
+        MsQuicConfiguration ClientConfiguration(Registration, "MsQuicTest", TestSettings, MsQuicCredentialConfig());
+        TEST_QUIC_SUCCEEDED(ClientConfiguration.GetInitStatus());
+
+        MsQuicAutoAcceptListener Listener(Registration, ServerConfiguration, StreamReliableReset::ConnCallback, &Context);
+        TEST_QUIC_SUCCEEDED(Listener.GetInitStatus());
+        TEST_QUIC_SUCCEEDED(Listener.Start("MsQuicTest"));
+        QuicAddr ServerLocalAddr;
+        TEST_QUIC_SUCCEEDED(Listener.GetLocalAddr(ServerLocalAddr));
+
+        MsQuicConnection Connection(Registration, CleanUpManual, StreamReliableResetInCallback::ClientConnCallback, &Context);
+        TEST_QUIC_SUCCEEDED(Connection.GetInitStatus());
+
+        MsQuicStream Stream(Connection, QUIC_STREAM_OPEN_FLAG_UNIDIRECTIONAL, CleanUpManual, StreamReliableResetInCallback::ClientStreamCallback, &Context);
+        TEST_QUIC_SUCCEEDED(Stream.GetInitStatus());
+        Context.Stream = &Stream;
+
+        TEST_QUIC_SUCCEEDED(Connection.Start(ClientConfiguration, ServerLocalAddr.GetFamily(), QUIC_TEST_LOOPBACK_FOR_AF(ServerLocalAddr.GetFamily()), ServerLocalAddr.GetPort()));
+        TEST_TRUE(Context.CallbackComplete.WaitTimeout(TestWaitTimeout));
+        TEST_QUIC_SUCCEEDED(Context.StartStatus);
+        TEST_QUIC_SUCCEEDED(Context.SendStatus[0]);
+        TEST_QUIC_SUCCEEDED(Context.SendStatus[1]);
+        TEST_QUIC_STATUS(QUIC_STATUS_INVALID_STATE, Context.OffsetTooLargeStatus);
+        TEST_QUIC_SUCCEEDED(Context.OffsetStatus);
+        TEST_QUIC_SUCCEEDED(Context.ShutdownStatus);
+
+        TEST_TRUE(Context.ClientStreamShutdownComplete.WaitTimeout(TestWaitTimeout));
+        TEST_TRUE(Context.ServerStreamShutdownComplete.WaitTimeout(TestWaitTimeout));
+        TEST_TRUE(Context.ReceivedBufferSize == 2 * sizeof(RawBuffer));
+    }
+}
+
+void
+QuicTestStreamReliableOffsetConnShutdown(
+    )
+{
+    uint8_t RawBuffer[100] = {0};
+    QUIC_BUFFER SendBuffer { sizeof(RawBuffer), RawBuffer };
+    SendContext send1 = {FALSE, 0};
+
+    StreamReliableReset Context;
+    Context.ReceivedBufferSize = 0;
+    Context.SequenceNum = 0;
+
+    MsQuicRegistration Registration(true);
+    TEST_TRUE(Registration.IsValid());
+
+    MsQuicSettings TestSettings;
+    TestSettings.SetReliableResetEnabled(true);
+    TestSettings.SetPeerUnidiStreamCount(1);
+
+    MsQuicConfiguration ServerConfiguration(Registration, "MsQuicTest", TestSettings, ServerSelfSignedCredConfig);
+    TEST_QUIC_SUCCEEDED(ServerConfiguration.GetInitStatus());
+
+    MsQuicConfiguration ClientConfiguration(Registration, "MsQuicTest", TestSettings, MsQuicCredentialConfig());
+    TEST_QUIC_SUCCEEDED(ClientConfiguration.GetInitStatus());
+
+    MsQuicAutoAcceptListener Listener(Registration, ServerConfiguration, StreamReliableReset::ConnCallback, &Context);
+    TEST_QUIC_SUCCEEDED(Listener.GetInitStatus());
+    TEST_QUIC_SUCCEEDED(Listener.Start("MsQuicTest"));
+    QuicAddr ServerLocalAddr;
+    TEST_QUIC_SUCCEEDED(Listener.GetLocalAddr(ServerLocalAddr));
+
+    MsQuicConnection Connection(Registration);
+    TEST_QUIC_SUCCEEDED(Connection.GetInitStatus());
+
+    TEST_QUIC_SUCCEEDED(Connection.Start(ClientConfiguration, ServerLocalAddr.GetFamily(), QUIC_TEST_LOOPBACK_FOR_AF(ServerLocalAddr.GetFamily()), ServerLocalAddr.GetPort()));
+    TEST_TRUE(Connection.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
+    TEST_TRUE(Connection.HandshakeComplete);
+
+    MsQuicStream Stream(Connection, QUIC_STREAM_OPEN_FLAG_UNIDIRECTIONAL, CleanUpManual, StreamReliableReset::ClientStreamCallback, &Context);
+    TEST_QUIC_SUCCEEDED(Stream.GetInitStatus());
+    TEST_QUIC_SUCCEEDED(Stream.Start());
+    TEST_QUIC_SUCCEEDED(Stream.Send(&SendBuffer, 1, QUIC_SEND_FLAG_NONE, &send1));
+    TEST_QUIC_SUCCEEDED(Stream.SetReliableOffset(sizeof(RawBuffer)));
+
+    //
+    // The stream must still complete when the connection goes away, even though
+    // it was never shut down.
+    //
+    Connection.Shutdown(0);
+    TEST_TRUE(Context.ClientStreamShutdownComplete.WaitTimeout(TestWaitTimeout));
+}
 #endif // QUIC_PARAM_STREAM_RELIABLE_OFFSET
 
 #ifdef QUIC_API_ENABLE_PREVIEW_FEATURES

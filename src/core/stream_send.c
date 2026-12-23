@@ -132,6 +132,27 @@ QuicStreamSendShutdown(
     //
     QuicStreamRemoveOutFlowBlockedReason(Stream, QUIC_FLOW_BLOCKED_APP);
 
+    if (!Graceful) {
+        if (QuicConnIsClosed(Stream->Connection) ||
+            (Stream->Flags.HandleClosed && !Stream->Flags.Started)) {
+            //
+            // Nothing can be delivered anymore, so there is no point in
+            // waiting for the reliable offset.
+            //
+            Stream->ReliableOffsetSend = 0;
+
+        } else if (Stream->ReliableOffsetSend > Stream->QueuedSendOffset) {
+            //
+            // The reliable offset covers sends that haven't been flushed yet.
+            // Any of them made after a graceful shutdown will be canceled, so
+            // the offset can't include those.
+            //
+            QuicStreamSendFlush(Stream);
+            Stream->ReliableOffsetSend =
+                CXPLAT_MIN(Stream->ReliableOffsetSend, Stream->QueuedSendOffset);
+        }
+    }
+
     CxPlatDispatchLockAcquire(&Stream->ApiSendRequestLock);
     Stream->Flags.SendEnabled = FALSE;
     QUIC_SEND_REQUEST* ApiSendRequests = Stream->ApiSendRequests;
@@ -658,13 +679,18 @@ QuicStreamSendFlush(
             QUIC_STREAM_SEND_FLAG_DATA,
             !!(SendRequest->Flags & QUIC_SEND_FLAG_DELAY_SEND));
 
-        if (Stream->Connection->Settings.SendBufferingEnabled) {
-            QuicSendBufferFill(Stream->Connection);
-        }
-
         CXPLAT_DBG_ASSERT(Stream->SendRequests != NULL);
 
         QuicStreamSendDumpState(Stream);
+    }
+
+    if (Stream->Connection->Settings.SendBufferingEnabled) {
+        //
+        // This completes the sends it buffers, so wait until all of them are
+        // queued. Otherwise, the app could see an incomplete QueuedSendOffset
+        // from its callback.
+        //
+        QuicSendBufferFill(Stream->Connection);
     }
 
     if (Start) {
