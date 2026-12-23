@@ -329,6 +329,11 @@ QuicPerfCounterSnapShot(
         PreviousSamples[i] =
             InterlockedCompareExchange64(&MsQuicLib.PerfCounterSamples[i], 0, 0);
     }
+    //
+    // Only read by the release-only checks below, which compile to nothing
+    // on some builds (CXPLAT_TEL_ASSERT is empty without DEBUG).
+    //
+    UNREFERENCED_PARAMETER(PreviousSamples);
 
     QuicLibrarySumPerfCounters(
         (uint8_t*)PerfCounterSamples,
