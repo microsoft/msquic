@@ -510,6 +510,7 @@ ExecuteTestRequest(
 #ifdef QUIC_TEST_DATAPATH_HOOKS_ENABLED
     RegisterTestFunction(QuicTestEcn);
     RegisterTestFunction(QuicTestLocalPathChanges);
+    RegisterTestFunction(QuicTestNonActivePathResponse);
     RegisterTestFunction(QuicTestMtuSettings);
     RegisterTestFunction(QuicTestMtuDiscovery);
 #endif // QUIC_TEST_DATAPATH_HOOKS_ENABLED
