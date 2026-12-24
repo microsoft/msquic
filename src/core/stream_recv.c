@@ -1100,9 +1100,11 @@ QuicStreamReceiveComplete(
     _In_ uint64_t BufferLength
     )
 {
-    if (Stream->Flags.SentStopSending || Stream->Flags.RemoteCloseFin) {
+    if (Stream->Flags.SentStopSending ||
+        Stream->Flags.RemoteCloseFin ||
+        Stream->Flags.RemoteCloseReset) {
         //
-        // The app has aborted their receive path. No need to process any more.
+        // The app or peer has closed the receive path. No need to process any more.
         //
         return FALSE;
     }
