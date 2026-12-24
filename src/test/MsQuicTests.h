@@ -176,6 +176,11 @@ QuicTestLocalPathChanges(
     const FamilyArgs& Params
     );
 
+void
+QuicTestNonActivePathResponse(
+    const FamilyArgs& Params
+    );
+
 //
 // Handshake Tests
 //

@@ -644,44 +644,36 @@ QuicSendWriteFrames(
 
     if (Send->SendFlags & QUIC_CONN_SEND_FLAG_PATH_RESPONSE) {
 
-        uint8_t i;
-        QUIC_PATH_SET* PathSet = &Connection->Paths;
-        for (i = 0; i < PathSet->Count; ++i) {
-            QUIC_PATH* TempPath = &PathSet->Paths[i];
-            if (!TempPath->SendResponse) {
-                continue;
-            }
+        //
+        // A path response must be sent on the path the challenge was received
+        // on, so only the active path's response can be sent here. The others
+        // are sent by QuicSendPathValidationFrames.
+        //
+        QUIC_PATH* Path = Builder->Path;
+        CXPLAT_DBG_ASSERT(Path->IsActive);
+        CXPLAT_DBG_ASSERT(Path->SendResponse);
 
-            QUIC_PATH_RESPONSE_EX Frame = { 0 };
-            CxPlatCopyMemory(Frame.Data, TempPath->Response, sizeof(Frame.Data));
+        QUIC_PATH_RESPONSE_EX Frame = { 0 };
+        CxPlatCopyMemory(Frame.Data, Path->Response, sizeof(Frame.Data));
 
-            if (QuicPathChallengeFrameEncode(
-                    QUIC_FRAME_PATH_RESPONSE,
-                    &Frame,
-                    &Builder->DatagramLength,
-                    AvailableBufferLength,
-                    Builder->Datagram->Buffer)) {
+        if (QuicPathChallengeFrameEncode(
+                QUIC_FRAME_PATH_RESPONSE,
+                &Frame,
+                &Builder->DatagramLength,
+                AvailableBufferLength,
+                Builder->Datagram->Buffer)) {
 
-                TempPath->SendResponse = FALSE;
-                CxPlatCopyMemory(
-                    Builder->Metadata->Frames[Builder->Metadata->FrameCount].PATH_RESPONSE.Data,
-                    Frame.Data,
-                    sizeof(Frame.Data));
-                if (QuicPacketBuilderAddFrame(Builder, QUIC_FRAME_PATH_RESPONSE, TRUE)) {
-                    break;
-                }
-            } else {
-                RanOutOfRoom = TRUE;
-                break;
-            }
-        }
-
-        if (i == PathSet->Count) {
+            Path->SendResponse = FALSE;
             Send->SendFlags &= ~QUIC_CONN_SEND_FLAG_PATH_RESPONSE;
-        }
-
-        if (Builder->Metadata->FrameCount == QUIC_MAX_FRAMES_PER_PACKET) {
-            return TRUE;
+            CxPlatCopyMemory(
+                Builder->Metadata->Frames[Builder->Metadata->FrameCount].PATH_RESPONSE.Data,
+                Frame.Data,
+                sizeof(Frame.Data));
+            if (QuicPacketBuilderAddFrame(Builder, QUIC_FRAME_PATH_RESPONSE, TRUE)) {
+                return TRUE;
+            }
+        } else {
+            RanOutOfRoom = TRUE;
         }
     }
 
@@ -1166,12 +1158,14 @@ CxPlatIsRouteReady(
 }
 
 //
-// This function sends a path challenge frame out on all paths that currently
-// need one sent.
+// This function sends path challenge and path response frames out on all paths
+// that currently need one sent. The active path's response is not sent here, but
+// by QuicSendWriteFrames, along with the other control frames. Congestion
+// control only tracks the active path, so it doesn't hold back these frames.
 //
 _IRQL_requires_max_(PASSIVE_LEVEL)
 void
-QuicSendPathChallenges(
+QuicSendPathValidationFrames(
     _In_ QUIC_SEND* Send
     )
 {
@@ -1179,18 +1173,23 @@ QuicSendPathChallenges(
 #pragma warning(disable:6001) // Using uninitialized memory
     QUIC_CONNECTION* Connection = QuicSendGetConnection(Send);
 
-    CXPLAT_DBG_ASSERT(Connection->Crypto.TlsState.WriteKeys[QUIC_PACKET_KEY_1_RTT] != NULL);
-
     QUIC_PATH_SET* PathSet = &Connection->Paths;
     for (uint8_t i = 0; i < PathSet->Count; ++i) {
 
         QUIC_PATH* Path = &PathSet->Paths[i];
-        if (!Path->SendChallenge ||
+        const BOOLEAN SendResponse = Path->SendResponse && !Path->IsActive;
+        if ((!Path->SendChallenge && !SendResponse) ||
             Path->Allowance < QUIC_MIN_SEND_ALLOWANCE) {
             continue;
         }
 
+        CXPLAT_DBG_ASSERT(Connection->Crypto.TlsState.WriteKeys[QUIC_PACKET_KEY_1_RTT] != NULL);
+
         if (!CxPlatIsRouteReady(Connection, Path)) {
+            //
+            // Even if only a response is pending, the challenge flag is enough
+            // to get back here once the route is resolved.
+            //
             Send->SendFlags |= QUIC_CONN_SEND_FLAG_PATH_CHALLENGE;
             continue;
         }
@@ -1206,10 +1205,10 @@ QuicSendPathChallenges(
             continue;
         }
 
-        if (!Path->IsMinMtuValidated) {
+        if (!Path->IsMinMtuValidated || SendResponse) {
             //
             // Path challenges need to be padded to at least the same as initial
-            // packets to validate min MTU.
+            // packets to validate min MTU. Path responses always need to be.
             //
             Builder.MinimumDatagramLength =
                 MaxUdpPayloadSizeForFamily(
@@ -1228,29 +1227,58 @@ QuicSendPathChallenges(
         uint16_t AvailableBufferLength =
             (uint16_t)Builder.Datagram->Length - Builder.EncryptionOverhead;
 
-        QUIC_PATH_CHALLENGE_EX Frame;
-        CxPlatCopyMemory(Frame.Data, Path->Challenge, sizeof(Frame.Data));
+        //
+        // Both frames go in the same packet, since there might only be enough
+        // allowance for one.
+        //
+        if (Path->SendChallenge) {
+            QUIC_PATH_CHALLENGE_EX Frame;
+            CxPlatCopyMemory(Frame.Data, Path->Challenge, sizeof(Frame.Data));
 
-        BOOLEAN Result =
-            QuicPathChallengeFrameEncode(
-                QUIC_FRAME_PATH_CHALLENGE,
-                &Frame,
-                &Builder.DatagramLength,
-                AvailableBufferLength,
-                Builder.Datagram->Buffer);
+            BOOLEAN Result =
+                QuicPathChallengeFrameEncode(
+                    QUIC_FRAME_PATH_CHALLENGE,
+                    &Frame,
+                    &Builder.DatagramLength,
+                    AvailableBufferLength,
+                    Builder.Datagram->Buffer);
 
-        CXPLAT_DBG_ASSERT(Result);
-        if (Result) {
-            CxPlatCopyMemory(
-                Builder.Metadata->Frames[0].PATH_CHALLENGE.Data,
-                Frame.Data,
-                sizeof(Frame.Data));
+            CXPLAT_DBG_ASSERT(Result);
+            if (Result) {
+                CxPlatCopyMemory(
+                    Builder.Metadata->Frames[Builder.Metadata->FrameCount].PATH_CHALLENGE.Data,
+                    Frame.Data,
+                    sizeof(Frame.Data));
 
-            Result = QuicPacketBuilderAddFrame(&Builder, QUIC_FRAME_PATH_CHALLENGE, TRUE);
-            CXPLAT_DBG_ASSERT(!Result);
-            UNREFERENCED_PARAMETER(Result);
+                Result = QuicPacketBuilderAddFrame(&Builder, QUIC_FRAME_PATH_CHALLENGE, TRUE);
+                CXPLAT_DBG_ASSERT(!Result);
+                UNREFERENCED_PARAMETER(Result);
 
-            Path->SendChallenge = FALSE;
+                Path->SendChallenge = FALSE;
+            }
+        }
+
+        if (SendResponse) {
+            QUIC_PATH_RESPONSE_EX Frame;
+            CxPlatCopyMemory(Frame.Data, Path->Response, sizeof(Frame.Data));
+
+            if (QuicPathChallengeFrameEncode(
+                    QUIC_FRAME_PATH_RESPONSE,
+                    &Frame,
+                    &Builder.DatagramLength,
+                    AvailableBufferLength,
+                    Builder.Datagram->Buffer)) {
+                CxPlatCopyMemory(
+                    Builder.Metadata->Frames[Builder.Metadata->FrameCount].PATH_RESPONSE.Data,
+                    Frame.Data,
+                    sizeof(Frame.Data));
+
+                BOOLEAN Result = QuicPacketBuilderAddFrame(&Builder, QUIC_FRAME_PATH_RESPONSE, TRUE);
+                CXPLAT_DBG_ASSERT(!Result);
+                UNREFERENCED_PARAMETER(Result);
+
+                Path->SendResponse = FALSE;
+            }
         }
 
         QuicPacketBuilderFinalize(&Builder, TRUE);
@@ -1319,12 +1347,17 @@ QuicSendFlush(
     }
 
     //
-    // Send path challenges.
-    // `QuicSendPathChallenges` might re-queue a path challenge immediately.
+    // Send path challenges, and the path responses for the non-active paths. Only
+    // the active path's response is left for later.
+    // `QuicSendPathValidationFrames` might re-queue a path challenge immediately.
     //
-    if (Send->SendFlags & QUIC_CONN_SEND_FLAG_PATH_CHALLENGE) {
+    if (Send->SendFlags &
+            (QUIC_CONN_SEND_FLAG_PATH_CHALLENGE | QUIC_CONN_SEND_FLAG_PATH_RESPONSE)) {
         Send->SendFlags &= ~QUIC_CONN_SEND_FLAG_PATH_CHALLENGE;
-        QuicSendPathChallenges(Send);
+        if (!Path->SendResponse) {
+            Send->SendFlags &= ~QUIC_CONN_SEND_FLAG_PATH_RESPONSE;
+        }
+        QuicSendPathValidationFrames(Send);
     }
 
     QUIC_PACKET_BUILDER Builder = { 0 };
