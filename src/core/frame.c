@@ -425,6 +425,7 @@ QuicAckFrameDecode(
         // The ECN section was provided. Decode it as well.
         //
         if (!QuicAckEcnDecode(BufferLength, Buffer, Offset, Ecn)) {
+            *InvalidFrame = TRUE;
             return FALSE;
         }
     }

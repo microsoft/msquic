@@ -203,6 +203,7 @@ TEST_P(AckFrameTest, DecodeAckFrameFail) {
                 Buffer[7] = (i & 4) ? (uint8_t)TestValue : 0;
 
                 ASSERT_FALSE(QuicAckFrameDecode(GetParam(), BufferLength, Buffer, &Offset, &InvalidFrame, &DecodedAckBlocks, &DecodedEcn, &AckDelay));
+                ASSERT_TRUE(InvalidFrame);
 
                 QuicRangeReset(&DecodedAckBlocks);
             }
