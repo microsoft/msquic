@@ -4604,6 +4604,28 @@ void QuicTest_QUIC_PARAM_CONN_CLOSE_REASON_PHRASE(MsQuicRegistration& Registrati
                     QUIC_PARAM_CONN_CLOSE_REASON_PHRASE,
                     sizeof(MainReason),
                     &MainReason));
+
+            TEST_QUIC_STATUS(
+                QUIC_STATUS_INVALID_PARAMETER,
+                Connection.SetParam(
+                    QUIC_PARAM_CONN_CLOSE_REASON_PHRASE,
+                    sizeof(MainReason),
+                    nullptr));
+
+            TEST_QUIC_SUCCEEDED(
+                Connection.SetParam(
+                    QUIC_PARAM_CONN_CLOSE_REASON_PHRASE,
+                    0,
+                    nullptr));
+            {
+                uint32_t Length = 0;
+                TEST_QUIC_STATUS(
+                    QUIC_STATUS_NOT_FOUND,
+                    Connection.GetParam(
+                        QUIC_PARAM_CONN_CLOSE_REASON_PHRASE,
+                        &Length,
+                        nullptr));
+            }
         }
     // }
 

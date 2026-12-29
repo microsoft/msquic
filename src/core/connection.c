@@ -6708,9 +6708,24 @@ QuicConnParamSet(
         Status = QUIC_STATUS_SUCCESS;
         break;
 
-    case QUIC_PARAM_CONN_CLOSE_REASON_PHRASE:
+    case QUIC_PARAM_CONN_CLOSE_REASON_PHRASE: {
+        char* NewPhrase;
 
-        if (BufferLength > QUIC_MAX_CONN_CLOSE_REASON_LENGTH) {
+        //
+        // A zero-length buffer clears any previously set phrase. A NULL
+        // buffer with a non-zero length is rejected so we don't allocate an
+        // uninitialized phrase.
+        //
+        if (BufferLength == 0) {
+            if (Connection->CloseReasonPhrase != NULL) {
+                CXPLAT_FREE(Connection->CloseReasonPhrase, QUIC_POOL_CLOSE_REASON);
+                Connection->CloseReasonPhrase = NULL;
+            }
+            Status = QUIC_STATUS_SUCCESS;
+            break;
+        }
+
+        if (Buffer == NULL || BufferLength > QUIC_MAX_CONN_CLOSE_REASON_LENGTH) {
             Status = QUIC_STATUS_INVALID_PARAMETER;
             break;
         }
@@ -6718,35 +6733,31 @@ QuicConnParamSet(
         //
         // Require the reason to be null terminated.
         //
-        if (Buffer && ((char*)Buffer)[BufferLength - 1] != 0) {
+        if (((char*)Buffer)[BufferLength - 1] != 0) {
             Status = QUIC_STATUS_INVALID_PARAMETER;
             break;
         }
 
         //
-        // Free any old data.
+        // Allocate the replacement first. Freeing the old phrase before the
+        // allocation succeeds would drop it on OOM.
         //
+        NewPhrase =
+            CXPLAT_ALLOC_NONPAGED(BufferLength, QUIC_POOL_CLOSE_REASON);
+        if (NewPhrase == NULL) {
+            Status = QUIC_STATUS_OUT_OF_MEMORY;
+            break;
+        }
+
+        CxPlatCopyMemory(NewPhrase, Buffer, BufferLength);
+
         if (Connection->CloseReasonPhrase != NULL) {
             CXPLAT_FREE(Connection->CloseReasonPhrase, QUIC_POOL_CLOSE_REASON);
         }
-
-        //
-        // Allocate new space.
-        //
-        Connection->CloseReasonPhrase =
-            CXPLAT_ALLOC_NONPAGED(BufferLength, QUIC_POOL_CLOSE_REASON);
-
-        if (Buffer && Connection->CloseReasonPhrase != NULL) {
-            CxPlatCopyMemory(
-                Connection->CloseReasonPhrase,
-                Buffer,
-                BufferLength);
-            Status = QUIC_STATUS_SUCCESS;
-        } else {
-            Status = QUIC_STATUS_OUT_OF_MEMORY;
-        }
-
+        Connection->CloseReasonPhrase = NewPhrase;
+        Status = QUIC_STATUS_SUCCESS;
         break;
+    }
 
     case QUIC_PARAM_CONN_STREAM_SCHEDULING_SCHEME: {
 
