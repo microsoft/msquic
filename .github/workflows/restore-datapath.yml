@@ -1,0 +1,29 @@
+name: restore-datapath
+on:
+  push:
+    branches: [patch-16]
+    paths:
+      - .github/workflows/restore-datapath.yml
+permissions:
+  contents: write
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: patch-16
+          fetch-depth: 1
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Restore datapath_winuser.c from the last good commit
+        run: |
+          git fetch --depth 1 origin b4b3b7243e3525aa74be751909d461a6faf6bb88
+          git checkout FETCH_HEAD -- src/platform/datapath_winuser.c
+          python3 restore_datapath.py
+          python3 -c "import os; assert os.path.getsize('src/platform/datapath_winuser.c')==135636"
+          git config user.name "David Maximiliano Hermitte"
+          git config user.email "dmaxtts@gmail.com"
+          git add src/platform/datapath_winuser.c
+          git rm -f restore_datapath.py .github/workflows/restore-datapath.yml
+          git commit -m "Restore datapath_winuser.c and free empty address lists"
+          git push origin HEAD:patch-16
