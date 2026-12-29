@@ -27,9 +27,10 @@ jobs:
           assert h=="439f40010c2331cd27112406ae30da6650d1a6e762a8d7241dee37d6d2c926ac", h
           PY
           python3 patch_close_reason.py
+          rm -f patch_close_reason.py
           git config user.name "David Maximiliano Hermitte"
           git config user.email "dmaxtts@gmail.com"
           git add src/core/connection.c docs/Settings.md src/test/lib/ApiTest.cpp
-          git rm -f patch_close_reason.py .github/workflows/patch-close-reason.yml
+          git rm -f .github/workflows/patch-close-reason.yml
           git commit -m "Allow clearing the close reason and keep it on OOM"
           git push origin HEAD:patch-17
