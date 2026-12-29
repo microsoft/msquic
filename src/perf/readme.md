@@ -98,7 +98,7 @@ Alias | Usage | Meaning
 conns | `-conns:<value>` | The number of connections to use.
 streams, requests | `-streams:<value>` | The number of streams to send on at a time.
 upload, up, request | `-upload:<value>[units]` | The length of bytes (or optional time or length unit) to send on each stream.
-download, down, response | `-download:<value>[units]` | The length of bytes to receive on each stream.
+download, down, response | `-download:<value>[units]` | The length of bytes to receive on each stream, with an optional (time or length) unit.
 iosize | `-iosize:<value>` | The size of each send request queued.
 rconn, rc | `-rconn:<0,1>` | Repeat the scenario at the connection level.
 rstream, rs | `-rstream:<0,1>` | Repeat the scenario at the stream level.
