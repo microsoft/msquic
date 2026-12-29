@@ -111,7 +111,7 @@ PrintHelp(
         "  -ptput:<0/1>             Print throughput information. (def:0)\n"
         "  -pconn:<0/1>             Print connection statistics. (def:0)\n"
         "  -pstream:<0/1>           Print stream statistics. (def:0)\n"
-        "  -platency<0/1>           Print latency statistics. (def:0)\n"
+        "  -platency:<0/1>          Print latency statistics. (def:0)\n"
         "\n"
         "  Scenario options:\n"
         "  -scenario:<profile>      Scenario profile to use.\n"
