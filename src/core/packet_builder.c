@@ -414,6 +414,7 @@ QuicPacketBuilderPrepare(
 
         Builder->Metadata->FrameCount = 0;
         Builder->Metadata->PacketNumber = Connection->Send.NextPacketNumber++;
+        Builder->Metadata->PathId = Builder->Path->ID;
         Builder->Metadata->Flags.KeyType = NewPacketKeyType;
         Builder->Metadata->Flags.IsAckEliciting = FALSE;
         Builder->Metadata->Flags.IsMtuProbe = IsPathMtuDiscovery;

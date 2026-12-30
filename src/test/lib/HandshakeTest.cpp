@@ -966,6 +966,129 @@ QuicTestNatAddrRebind_WithPadding(
     QuicTestNatAddrRebind(Params.Family, Params.Padding, FALSE);
 }
 
+//
+// Server context for the tests that check the path MTU after a port rebind. The
+// maximum datagram length follows the MTU of the active path, so the datagram
+// state event tells when path MTU discovery has reached the maximum.
+//
+struct RebindMtuContext {
+    static const uint16_t MinimumMtu = 1280;
+    static const uint16_t MaximumMtu = 1440;
+    CxPlatEvent HandshakeCompleteEvent;
+    CxPlatEvent MaximumMtuEvent;
+    static QUIC_STATUS ConnCallback(_In_ MsQuicConnection* Connection, _In_opt_ void* Context, _Inout_ QUIC_CONNECTION_EVENT* Event) {
+        auto This = static_cast<RebindMtuContext*>(Context);
+        if (Event->Type == QUIC_CONNECTION_EVENT_CONNECTED) {
+            This->HandshakeCompleteEvent.Set();
+        } else if (Event->Type == QUIC_CONNECTION_EVENT_DATAGRAM_STATE_CHANGED) {
+            QUIC_STATISTICS_V2 Stats;
+            if (QUIC_SUCCEEDED(Connection->GetStatistics(&Stats)) &&
+                Stats.SendPathMtu == MaximumMtu) {
+                This->MaximumMtuEvent.Set();
+            }
+        }
+        return QUIC_STATUS_SUCCESS;
+    }
+};
+
+static
+QuicAddr
+GetReboundAddr(
+    _In_ const QuicAddr& LocalAddr,
+    _In_ uint16_t ServerPort
+    )
+{
+    //
+    // Skip the server's port, the ReplaceAddressHelper can't simulate a NAT
+    // rebind to it.
+    //
+    QuicAddr NewLocalAddr(LocalAddr);
+    do {
+        NewLocalAddr.IncrementPort();
+    } while (NewLocalAddr.GetPort() == ServerPort);
+    return NewLocalAddr;
+}
+
+static
+void
+QuicTestNatPortRebindMtu(
+    _In_ int Family,
+    _In_ uint32_t LostPacketCount
+    )
+{
+    RebindMtuContext Context;
+    MsQuicRegistration Registration(true);
+    TEST_TRUE(Registration.IsValid());
+
+    MsQuicSettings Settings;
+    Settings.
+        SetMinimumMtu(RebindMtuContext::MinimumMtu).
+        SetMaximumMtu(RebindMtuContext::MaximumMtu).
+        SetInitialRttMs(100).
+        SetDatagramReceiveEnabled(true);
+
+    MsQuicConfiguration ServerConfiguration(Registration, "MsQuicTest", Settings, ServerSelfSignedCredConfig);
+    TEST_TRUE(ServerConfiguration.IsValid());
+
+    MsQuicCredentialConfig ClientCredConfig;
+    MsQuicConfiguration ClientConfiguration(Registration, "MsQuicTest", Settings, ClientCredConfig);
+    TEST_TRUE(ClientConfiguration.IsValid());
+
+    MsQuicAutoAcceptListener Listener(Registration, ServerConfiguration, RebindMtuContext::ConnCallback, &Context);
+    TEST_QUIC_SUCCEEDED(Listener.GetInitStatus());
+    QUIC_ADDRESS_FAMILY QuicAddrFamily = (Family == 4) ? QUIC_ADDRESS_FAMILY_INET : QUIC_ADDRESS_FAMILY_INET6;
+    QuicAddr ServerLocalAddr(QuicAddrFamily);
+    TEST_QUIC_SUCCEEDED(Listener.Start("MsQuicTest", &ServerLocalAddr.SockAddr));
+    TEST_QUIC_SUCCEEDED(Listener.GetLocalAddr(ServerLocalAddr));
+
+    MsQuicConnection Connection(Registration);
+    TEST_QUIC_SUCCEEDED(Connection.GetInitStatus());
+
+    TEST_QUIC_SUCCEEDED(Connection.Start(ClientConfiguration, ServerLocalAddr.GetFamily(), QUIC_TEST_LOOPBACK_FOR_AF(ServerLocalAddr.GetFamily()), ServerLocalAddr.GetPort()));
+    TEST_TRUE(Connection.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
+    TEST_TRUE(Context.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
+    TEST_TRUE(Context.MaximumMtuEvent.WaitTimeout(TestWaitTimeout));
+
+    QuicAddr OrigLocalAddr;
+    TEST_QUIC_SUCCEEDED(Connection.GetLocalAddr(OrigLocalAddr));
+    QuicAddr NewLocalAddr = GetReboundAddr(OrigLocalAddr, ServerLocalAddr.GetPort());
+
+    //
+    // The loss helper has to see the new address before it is replaced.
+    //
+    SendLossHelper LossHelper(NewLocalAddr.SockAddr, LostPacketCount);
+    ReplaceAddressHelper AddrHelper(OrigLocalAddr.SockAddr, NewLocalAddr.SockAddr);
+    Connection.SetSettings(MsQuicSettings{}.SetKeepAlive(25));
+
+    //
+    // The new path starts at the minimum MTU. It only gets back to the maximum
+    // if it is validated and the ACKs of its MTU probes are credited to it.
+    //
+    TEST_TRUE(Context.MaximumMtuEvent.WaitTimeout(TestWaitTimeout));
+    TEST_EQUAL(0u, LossHelper.DropPacketCount);
+
+    Connection.Shutdown(1);
+}
+
+void
+QuicTestNatPortRebind_PathMtu(
+    const FamilyArgs& Params
+    )
+{
+    QuicTestNatPortRebindMtu(Params.Family, 0);
+}
+
+void
+QuicTestNatPortRebind_LostPathChallenge(
+    const FamilyArgs& Params
+    )
+{
+    //
+    // The PATH_CHALLENGE is the first packet the server sends to the new address.
+    //
+    QuicTestNatPortRebindMtu(Params.Family, 1);
+}
+
 void
 QuicTestPathValidationTimeout(
     const FamilyArgs& Params

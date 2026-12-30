@@ -2024,6 +2024,40 @@ INSTANTIATE_TEST_SUITE_P(
     WithRebindPaddingArgs,
     ::testing::ValuesIn(WithRebindPaddingArgs::Generate()));
 
+TEST_P(WithFamilyArgs, RebindPortPathMtu) {
+#if defined(QUIC_API_ENABLE_PREVIEW_FEATURES)
+    if (UseQTIP) {
+        //
+        // NAT rebind doesn't make sense for TCP and QTIP.
+        //
+        return;
+    }
+#endif
+    TestLoggerT<ParamType> Logger("QuicTestNatPortRebind_PathMtu", GetParam());
+    if (TestingKernelMode) {
+        ASSERT_TRUE(InvokeKernelTest(FUNC(QuicTestNatPortRebind_PathMtu), GetParam()));
+    } else {
+        QuicTestNatPortRebind_PathMtu(GetParam());
+    }
+}
+
+TEST_P(WithFamilyArgs, RebindPortLostPathChallenge) {
+#if defined(QUIC_API_ENABLE_PREVIEW_FEATURES)
+    if (UseQTIP) {
+        //
+        // NAT rebind doesn't make sense for TCP and QTIP.
+        //
+        return;
+    }
+#endif
+    TestLoggerT<ParamType> Logger("QuicTestNatPortRebind_LostPathChallenge", GetParam());
+    if (TestingKernelMode) {
+        ASSERT_TRUE(InvokeKernelTest(FUNC(QuicTestNatPortRebind_LostPathChallenge), GetParam()));
+    } else {
+        QuicTestNatPortRebind_LostPathChallenge(GetParam());
+    }
+}
+
 TEST_P(WithFamilyArgs, RebindAddr) {
 #if defined(QUIC_API_ENABLE_PREVIEW_FEATURES)
     if (UseQTIP) {

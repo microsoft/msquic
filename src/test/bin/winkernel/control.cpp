@@ -581,6 +581,8 @@ ExecuteTestRequest(
     RegisterTestFunction(QuicTestPathValidationLastPathClose);
     RegisterTestFunction(QuicTestNatPortRebind_NoPadding);
     RegisterTestFunction(QuicTestNatPortRebind_WithPadding);
+    RegisterTestFunction(QuicTestNatPortRebind_PathMtu);
+    RegisterTestFunction(QuicTestNatPortRebind_LostPathChallenge);
     RegisterTestFunction(QuicTestNatAddrRebind_NoPadding);
     RegisterTestFunction(QuicTestNatAddrRebind_WithPadding);
 #endif
