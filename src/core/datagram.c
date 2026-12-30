@@ -238,6 +238,14 @@ QuicDatagramOnSendStateChanged(
 {
     QUIC_CONNECTION* Connection = QuicDatagramGetConnection(Datagram);
 
+    if (QuicConnIsClosed(Connection)) {
+        //
+        // Datagram sends were shut down when the connection was closed. A later
+        // path or MTU change must not enable them again.
+        //
+        return;
+    }
+
     //
     // Until we receive the peer's transport parameters, we assume that
     // datagrams are enabled, with unlimited max length. This allows for the

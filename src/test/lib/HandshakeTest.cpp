@@ -976,16 +976,63 @@ struct RebindMtuContext {
     static const uint16_t MaximumMtu = 1440;
     CxPlatEvent HandshakeCompleteEvent;
     CxPlatEvent MaximumMtuEvent;
+    CxPlatEvent ReplyCanceledEvent;
+    CxPlatEvent ReplyAcknowledgedEvent;
+    CxPlatEvent ShutdownCompleteEvent;
+    bool PeerClosed {false};
+    bool DatagramStateChangedAfterClose {false};
+    //
+    // Sent for each received datagram, always with the maximum length for
+    // MaximumMtu.
+    //
+    uint8_t ReplyData[MaximumMtu] {0};
+    QUIC_BUFFER Reply {0, ReplyData};
     static QUIC_STATUS ConnCallback(_In_ MsQuicConnection* Connection, _In_opt_ void* Context, _Inout_ QUIC_CONNECTION_EVENT* Event) {
         auto This = static_cast<RebindMtuContext*>(Context);
-        if (Event->Type == QUIC_CONNECTION_EVENT_CONNECTED) {
+        switch (Event->Type) {
+        case QUIC_CONNECTION_EVENT_CONNECTED:
             This->HandshakeCompleteEvent.Set();
-        } else if (Event->Type == QUIC_CONNECTION_EVENT_DATAGRAM_STATE_CHANGED) {
+            break;
+        case QUIC_CONNECTION_EVENT_SHUTDOWN_INITIATED_BY_PEER:
+            This->PeerClosed = true;
+            break;
+        case QUIC_CONNECTION_EVENT_SHUTDOWN_COMPLETE:
+            This->ShutdownCompleteEvent.Set();
+            break;
+        case QUIC_CONNECTION_EVENT_DATAGRAM_STATE_CHANGED: {
+            if (This->PeerClosed) {
+                This->DatagramStateChangedAfterClose = true;
+            }
             QUIC_STATISTICS_V2 Stats;
             if (QUIC_SUCCEEDED(Connection->GetStatistics(&Stats)) &&
                 Stats.SendPathMtu == MaximumMtu) {
+                This->Reply.Length = Event->DATAGRAM_STATE_CHANGED.MaxSendLength;
                 This->MaximumMtuEvent.Set();
             }
+            break;
+        }
+        case QUIC_CONNECTION_EVENT_DATAGRAM_RECEIVED:
+            if (QUIC_FAILED(
+                MsQuic->DatagramSend(
+                    *Connection,
+                    &This->Reply,
+                    1,
+                    QUIC_SEND_FLAG_NONE,
+                    nullptr))) {
+                This->ReplyCanceledEvent.Set();
+            }
+            break;
+        case QUIC_CONNECTION_EVENT_DATAGRAM_SEND_STATE_CHANGED:
+            if (Event->DATAGRAM_SEND_STATE_CHANGED.State == QUIC_DATAGRAM_SEND_CANCELED) {
+                This->ReplyCanceledEvent.Set();
+            } else if (
+                Event->DATAGRAM_SEND_STATE_CHANGED.State == QUIC_DATAGRAM_SEND_ACKNOWLEDGED ||
+                Event->DATAGRAM_SEND_STATE_CHANGED.State == QUIC_DATAGRAM_SEND_ACKNOWLEDGED_SPURIOUS) {
+                This->ReplyAcknowledgedEvent.Set();
+            }
+            break;
+        default:
+            break;
         }
         return QUIC_STATUS_SUCCESS;
     }
@@ -1087,6 +1134,89 @@ QuicTestNatPortRebind_LostPathChallenge(
     // The PATH_CHALLENGE is the first packet the server sends to the new address.
     //
     QuicTestNatPortRebindMtu(Params.Family, 1);
+}
+
+void
+QuicTestNatPortRebind_Datagram(
+    const FamilyArgs& Params
+    )
+{
+    const int Family = Params.Family;
+    RebindMtuContext Context;
+    MsQuicRegistration Registration(true);
+    TEST_TRUE(Registration.IsValid());
+
+    MsQuicSettings Settings;
+    Settings.
+        SetMinimumMtu(RebindMtuContext::MinimumMtu).
+        SetMaximumMtu(RebindMtuContext::MaximumMtu).
+        SetDatagramReceiveEnabled(true);
+
+    MsQuicConfiguration ServerConfiguration(Registration, "MsQuicTest", Settings, ServerSelfSignedCredConfig);
+    TEST_TRUE(ServerConfiguration.IsValid());
+
+    MsQuicCredentialConfig ClientCredConfig;
+    MsQuicConfiguration ClientConfiguration(Registration, "MsQuicTest", Settings, ClientCredConfig);
+    TEST_TRUE(ClientConfiguration.IsValid());
+
+    MsQuicAutoAcceptListener Listener(Registration, ServerConfiguration, RebindMtuContext::ConnCallback, &Context);
+    TEST_QUIC_SUCCEEDED(Listener.GetInitStatus());
+    QUIC_ADDRESS_FAMILY QuicAddrFamily = (Family == 4) ? QUIC_ADDRESS_FAMILY_INET : QUIC_ADDRESS_FAMILY_INET6;
+    QuicAddr ServerLocalAddr(QuicAddrFamily);
+    TEST_QUIC_SUCCEEDED(Listener.Start("MsQuicTest", &ServerLocalAddr.SockAddr));
+    TEST_QUIC_SUCCEEDED(Listener.GetLocalAddr(ServerLocalAddr));
+
+    uint8_t RawBuffer[100] = {0};
+    QUIC_BUFFER DatagramBuffer = { sizeof(RawBuffer), RawBuffer };
+
+    MsQuicConnection Connection(Registration);
+    TEST_QUIC_SUCCEEDED(Connection.GetInitStatus());
+
+    TEST_QUIC_SUCCEEDED(Connection.Start(ClientConfiguration, ServerLocalAddr.GetFamily(), QUIC_TEST_LOOPBACK_FOR_AF(ServerLocalAddr.GetFamily()), ServerLocalAddr.GetPort()));
+    TEST_TRUE(Connection.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
+    TEST_TRUE(Context.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
+    TEST_TRUE(Context.MaximumMtuEvent.WaitTimeout(TestWaitTimeout));
+
+    QuicAddr OrigLocalAddr;
+    TEST_QUIC_SUCCEEDED(Connection.GetLocalAddr(OrigLocalAddr));
+    QuicAddr NewLocalAddr = GetReboundAddr(OrigLocalAddr, ServerLocalAddr.GetPort());
+    ReplaceAddressHelper AddrHelper(OrigLocalAddr.SockAddr, NewLocalAddr.SockAddr);
+
+    //
+    // The new path starts at the minimum MTU, so the reply doesn't fit in it.
+    // It must be rejected or canceled instead of staying in the send queue.
+    //
+    TEST_QUIC_SUCCEEDED(
+        MsQuic->DatagramSend(
+            Connection,
+            &DatagramBuffer,
+            1,
+            QUIC_SEND_FLAG_NONE,
+            nullptr));
+    TEST_TRUE(Context.ReplyCanceledEvent.WaitTimeout(TestWaitTimeout));
+
+    //
+    // The same reply fits again once the new path reaches the maximum MTU.
+    //
+    TEST_TRUE(Context.MaximumMtuEvent.WaitTimeout(TestWaitTimeout));
+    TEST_QUIC_SUCCEEDED(
+        MsQuic->DatagramSend(
+            Connection,
+            &DatagramBuffer,
+            1,
+            QUIC_SEND_FLAG_NONE,
+            nullptr));
+    TEST_TRUE(Context.ReplyAcknowledgedEvent.WaitTimeout(TestWaitTimeout));
+
+    //
+    // Close from another new port. The server switches paths after the close and
+    // must not indicate datagrams as enabled again.
+    //
+    AddrHelper.New = GetReboundAddr(NewLocalAddr, ServerLocalAddr.GetPort()).SockAddr;
+    Connection.Shutdown(1);
+    TEST_TRUE(Context.ShutdownCompleteEvent.WaitTimeout(TestWaitTimeout));
+    TEST_TRUE(Context.PeerClosed);
+    TEST_FALSE(Context.DatagramStateChangedAfterClose);
 }
 
 void

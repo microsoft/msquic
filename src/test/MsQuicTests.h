@@ -592,6 +592,11 @@ QuicTestNatPortRebind_LostPathChallenge(
     );
 
 void
+QuicTestNatPortRebind_Datagram(
+    const FamilyArgs& Params
+    );
+
+void
 QuicTestNatAddrRebind_WithPadding(
     const RebindPaddingArgs& Params
     );

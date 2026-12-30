@@ -2058,6 +2058,23 @@ TEST_P(WithFamilyArgs, RebindPortLostPathChallenge) {
     }
 }
 
+TEST_P(WithFamilyArgs, RebindPortDatagram) {
+#if defined(QUIC_API_ENABLE_PREVIEW_FEATURES)
+    if (UseQTIP) {
+        //
+        // NAT rebind doesn't make sense for TCP and QTIP.
+        //
+        return;
+    }
+#endif
+    TestLoggerT<ParamType> Logger("QuicTestNatPortRebind_Datagram", GetParam());
+    if (TestingKernelMode) {
+        ASSERT_TRUE(InvokeKernelTest(FUNC(QuicTestNatPortRebind_Datagram), GetParam()));
+    } else {
+        QuicTestNatPortRebind_Datagram(GetParam());
+    }
+}
+
 TEST_P(WithFamilyArgs, RebindAddr) {
 #if defined(QUIC_API_ENABLE_PREVIEW_FEATURES)
     if (UseQTIP) {
