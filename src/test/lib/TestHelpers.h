@@ -844,6 +844,32 @@ struct SelectiveLossHelper : public DatapathHook
     }
 };
 
+struct SendLossHelper : public DatapathHook
+{
+    QUIC_ADDR Destination;
+    uint32_t DropPacketCount;
+    SendLossHelper(const QUIC_ADDR& Addr, uint32_t Count) :
+        Destination(Addr), DropPacketCount(Count) {
+        DatapathHooks::Instance->AddHook(this);
+    }
+    ~SendLossHelper() {
+        DatapathHooks::Instance->RemoveHook(this);
+    }
+    _IRQL_requires_max_(PASSIVE_LEVEL)
+    BOOLEAN
+    Send(
+        _Inout_ QUIC_ADDR* RemoteAddress,
+        _Inout_opt_ QUIC_ADDR* /* LocalAddress */,
+        _Inout_ struct CXPLAT_SEND_DATA* /* SendData */
+        ) {
+        if (DropPacketCount == 0 || !QuicAddrCompare(RemoteAddress, &Destination)) {
+            return FALSE;
+        }
+        DropPacketCount--;
+        return TRUE;
+    }
+};
+
 struct NthLossHelper : public DatapathHook
 {
     uint32_t DropPacketIndex;

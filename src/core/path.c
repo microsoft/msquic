@@ -572,6 +572,11 @@ QuicPathSetActive(
     Connection->Paths.PendingActivePathId = ActivePath->ID;
     CXPLAT_DBG_ASSERT(ActivePath->DestCid != NULL);
     CXPLAT_DBG_ASSERT(!ActivePath->DestCid->CID.Retired);
+
+    //
+    // The maximum datagram length depends on the MTU of the active path.
+    //
+    QuicDatagramOnSendStateChanged(&Connection->Datagram);
 }
 
 _IRQL_requires_max_(PASSIVE_LEVEL)

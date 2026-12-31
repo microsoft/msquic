@@ -582,6 +582,21 @@ QuicTestNatPortRebind_WithPadding(
     );
 
 void
+QuicTestNatPortRebind_PathMtu(
+    const FamilyArgs& Params
+    );
+
+void
+QuicTestNatPortRebind_LostPathChallenge(
+    const FamilyArgs& Params
+    );
+
+void
+QuicTestNatPortRebind_Datagram(
+    const FamilyArgs& Params
+    );
+
+void
 QuicTestNatAddrRebind_WithPadding(
     const RebindPaddingArgs& Params
     );

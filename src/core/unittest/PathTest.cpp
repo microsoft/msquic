@@ -167,6 +167,33 @@ TEST_F(PathTest, RemoveFromFront)
     ASSERT_FALSE(Connection.Paths.Paths[3].InUse);
 }
 
+TEST_F(PathTest, RemoveFromFrontUpdatesMaxDatagramLength)
+{
+    InitializePaths(2);
+    for (uint8_t i = 0; i < Connection.Paths.Count; ++i) {
+        Connection.Paths.Paths[i].DestCid = EmptyCid;
+        ASSERT_TRUE(
+            QuicAddrFromString(
+                "198.51.100.1",
+                static_cast<uint16_t>(2000 + i),
+                &Connection.Paths.Paths[i].Route.RemoteAddress));
+    }
+    Connection.Paths.Paths[0].Mtu = 1500;
+    Connection.Paths.Paths[1].Mtu = 1280;
+    Connection.State.Started = TRUE;
+    Connection.State.PeerTransportParameterValid = TRUE;
+    Connection.PeerTransportParams.Flags = QUIC_TP_FLAG_MAX_DATAGRAM_FRAME_SIZE;
+    Connection.PeerTransportParams.MaxDatagramFrameSize = UINT16_MAX;
+    Connection.Datagram.SendEnabled = TRUE;
+    Connection.Datagram.MaxSendLength = 1400;
+
+    ASSERT_TRUE(QuicPathRemove(&Connection, &Connection.Paths.Paths[0]));
+
+    ASSERT_EQ(1280, Connection.Paths.Paths[0].Mtu);
+    ASSERT_TRUE(Connection.Datagram.SendEnabled);
+    ASSERT_LT(Connection.Datagram.MaxSendLength, 1280);
+}
+
 TEST_F(PathTest, RemoveWhileIteratingBackward)
 {
     InitializePaths(4);
