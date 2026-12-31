@@ -630,7 +630,7 @@ TEST_F(CubicTest, CongestionAvoidance_AIMDvsCubicSelection)
 // AimdWindow >= WindowPrior (full-rate accumulation), each ACK of BytesAcked
 // bytes adds BytesAcked to AimdAccumulator. When AimdAccumulator exceeds
 // AimdWindow, the window grows by 1 DatagramPayloadLength and the accumulator
-// wraps by subtracting the new AimdWindow. Over N ACKs, AimdWindow should
+// wraps by subtracting the old AimdWindow. Over N ACKs, AimdWindow should
 // grow by exactly floor(totalBytesAcked / averageAimdWindow) * DPL,
 // demonstrating the linear AIMD convergence required by RFC 8312 §4.3.
 //
@@ -670,8 +670,8 @@ TEST_F(CubicTest, AIMD_SequentialLinearConvergence)
         // Full-rate: accumulator += BytesAcked
         ExpectedAccumulator += BytesAcked;
         // Accumulator exceeds AimdWindow → grow by 1 DPL
-        ExpectedAimdWindow += DatagramPayloadLength;
         ExpectedAccumulator -= ExpectedAimdWindow;
+        ExpectedAimdWindow += DatagramPayloadLength;
 
         ASSERT_EQ(Cubic->AimdWindow, ExpectedAimdWindow)
             << "AimdWindow mismatch after ACK " << (i + 1);
@@ -703,7 +703,7 @@ TEST_F(CubicTest, CongestionAvoidance_RenoFriendlyRegion)
 
     // Large ACK in congestion avoidance.
     // BytesAcked=10000 grows AimdAccumulator by 5000 (half-rate: AimdWindow < WindowPrior).
-    // 5000 > AimdWindow(2587) → AimdWindow += 1232 = 3819, accumulator = 5000 - 3819 = 1181.
+    // 5000 > AimdWindow(2587) → accumulator = 5000 - 2587 = 2413, AimdWindow += 1232 = 3819.
     //
     // KCubic = CubeRoot((3696/1232 * 3 << 9) / 4) = CubeRoot(1152) = 10
     // KCubic = S_TO_MS(10) = 10000; >>3 = 1250
@@ -1747,9 +1747,7 @@ TEST_F(CubicTest, AIMD_AccumulatorAboveWindowPrior)
 // Test: AIMD Accumulator - Triggers Window Growth
 // Scenario: When AimdAccumulator exceeds AimdWindow, AimdWindow grows by one
 // DatagramPayloadLength (1 MSS). We set AimdWindow
-// to a small value so a single ACK of sufficient size triggers the growth, and
-// BytesAcked exceeds AimdWindow + DatagramPayloadLength to avoid unsigned
-// underflow in the subtraction (AimdAccumulator -= AimdWindow).
+// to a small value so a single ACK of sufficient size triggers the growth.
 //
 TEST_F(CubicTest, AIMD_AccumulatorTriggersWindowGrowth)
 {
@@ -1760,8 +1758,6 @@ TEST_F(CubicTest, AIMD_AccumulatorTriggersWindowGrowth)
 
     // Set AimdWindow small enough that a single ACK triggers growth.
     // Use full-rate path: AimdWindow >= WindowPrior.
-    // BytesAcked must exceed AimdWindow + DatagramPayloadLength to avoid
-    // unsigned underflow in the subtraction (AimdAccumulator -= AimdWindow).
     uint32_t SmallAimdWindow = 100;
     Cubic->AimdWindow = SmallAimdWindow;
     Cubic->WindowPrior = SmallAimdWindow; // AimdWindow >= WindowPrior → full-rate
@@ -1776,9 +1772,42 @@ TEST_F(CubicTest, AIMD_AccumulatorTriggersWindowGrowth)
 
     // Full-rate: AimdAccumulator += BytesAcked = 1432. 1432 > 100 → trigger growth.
     // AimdWindow = 100 + DatagramPayloadLength = 1332
-    // AimdAccumulator = 1432 - 1332 = 100
+    // AimdAccumulator = 1432 - 100 = 1332
     ASSERT_EQ(Cubic->AimdWindow, SmallAimdWindow + DatagramPayloadLength);
-    ASSERT_EQ(Cubic->AimdAccumulator, BytesAcked - (SmallAimdWindow + DatagramPayloadLength));
+    ASSERT_EQ(Cubic->AimdAccumulator, BytesAcked - SmallAimdWindow);
+}
+
+//
+// Test: AIMD window with one ACK per packet
+// Scenario: After a loss, every packet is ACKed on its own, so the accumulator
+// is only a bit above AimdWindow when the window grows. The window must not
+// grow by more than one DatagramPayloadLength for each window of ACKed data.
+//
+TEST_F(CubicTest, AIMD_OneAckPerPacket)
+{
+    InitializeDefaultWithRtt(/*WindowPackets = */ 100, /*HyStart = */ false);
+    const uint16_t DatagramPayloadLength = QuicPathGetDatagramPayloadSize(&Connection.Paths.Paths[0]);
+
+    // The window is not a multiple of DatagramPayloadLength, as after most losses.
+    Cubic->CongestionWindow += 500;
+    EnterCongestionAvoidance();
+
+    uint64_t TimeUs = 1100000;
+    uint64_t PacketNum = 21;
+
+    for (int Round = 0; Round < 8; Round++) {
+        const uint32_t WindowAtStart = Cubic->AimdWindow;
+        for (uint32_t Acked = 0; Acked < WindowAtStart; Acked += DatagramPayloadLength) {
+            CC->QuicCongestionControlOnDataSent(CC, DatagramPayloadLength);
+            QUIC_ACK_EVENT Ack = MakeAckEvent(TimeUs, PacketNum, PacketNum + 1, DatagramPayloadLength);
+            CC->QuicCongestionControlOnDataAcknowledged(CC, &Ack);
+            TimeUs += 100;
+            PacketNum++;
+        }
+        ASSERT_LE(Cubic->AimdWindow, WindowAtStart + DatagramPayloadLength)
+            << "AimdWindow grew too fast in round " << Round;
+    }
+    ASSERT_GT(Cubic->AimdWindow, Cubic->SlowStartThreshold);
 }
 
 //
